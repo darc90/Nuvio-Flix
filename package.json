@@ -1,0 +1,12 @@
+{
+  "name": "nuvio-flix-addon",
+  "version": "1.0.0",
+  "description": "Stremio addon for custom sources",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "stremio-addon-sdk": "^1.6.8"
+  }
+}
