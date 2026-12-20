@@ -1,5 +1,5 @@
 const { addonBuilder, serveHTTP } = require('stremio-addon-sdk');
-const fetch = require('node-fetch');
+// Node 18+ global fetch; Render runs Node 20+
 
 const builder = new addonBuilder({
     id: 'org.nuvioflix',
@@ -15,9 +15,10 @@ const builder = new addonBuilder({
 // Catalog handler – list movies from onlyflix.to WP API
 // ----------------------------------------------------
 builder.defineCatalogHandler(async ({ type, id, extra }) => {
-    // Stremio passes the title as `id`; use it as a search query.
-    const query = encodeURIComponent(id || '');
-    const url = `https://onlyflix.to/wp-json/wp/v2/posts?search=${query}&per_page=20&_embed=true`;
+    // Stremio passes a catalog id; only treat it as a query when it isn't a built-in id.
+    const isQuery = !['top', 'movie', 'series', 'video'].includes(id || '');
+    const query = isQuery ? `search=${encodeURIComponent(id)}` : '';
+    const url = `https://onlyflix.to/wp-json/wp/v2/posts?${query}&per_page=20&_embed=true`;
     const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
     const posts = await resp.json();
 
