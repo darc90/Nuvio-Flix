@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.3',
+  version: '1.0.4',
   name: 'Nuvio Flix',
   description: 'Custom Stremio addon for OnlyFlix catalog and streams',
   resources: ['catalog', 'stream'],
@@ -139,7 +139,7 @@ export default {
 
     const rawPath = new URL(request.url).pathname;
 
-    if (rawPath === '/manifest.json') return json({ ...MANIFEST, logo: new URL('/logo.png', request.url).href });
+    if (rawPath === '/manifest.json') return json({ ...MANIFEST, logo: new URL(`/logo.png?v=${MANIFEST.version}`, request.url).href });
 
     if (rawPath === '/logo.png') return logoResponse();
 

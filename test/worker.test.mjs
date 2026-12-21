@@ -254,19 +254,19 @@ test('catalog requests a small field set instead of a heavy embed payload', asyn
   assert.equal(urls[0].includes('_fields=slug,title,date,featured_media'), true);
   assert.equal(urls[0].includes('_embed=true'), false);
 });
-test('manifest exposes a request-derived logo URL and version 1.0.2', async () => {
+test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.3');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png');
+  assert.equal(manifest.version, '1.0.4');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.4');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.4');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
