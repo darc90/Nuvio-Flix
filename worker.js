@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.5',
+  version: '1.0.6',
   name: 'Nuvio Flix',
   description: 'Custom Stremio addon for OnlyFlix catalog and streams',
   resources: ['catalog', 'stream'],
@@ -47,7 +47,7 @@ function safeDecode(value) {
 }
 
 async function handleCatalog(type, term, skip) {
-  const search = term ? `search=${encodeURIComponent(term)}&` : '';
+  const search = term ? `search=${encodeURIComponent(term)}&orderby=relevance&` : '';
   const offset = skip ? `offset=${skip}&` : '';
   const endpoint = type === 'series' ? 'tvshows' : 'posts';
   const url = `https://onlyflix.to/wp-json/wp/v2/${endpoint}?${search}${offset}per_page=100&_fields=slug,title,date,featured_media`;
@@ -60,6 +60,15 @@ async function handleCatalog(type, term, skip) {
     return { metas: [] };
   }
   if (!Array.isArray(posts)) return { metas: [] };
+
+  if (term) {
+    const wanted = term.toLowerCase();
+    posts.sort((a, b) => {
+      const aExact = String(a.title?.rendered || '').replace(/<[^>]*>/g, '').trim().toLowerCase() === wanted ? 1 : 0;
+      const bExact = String(b.title?.rendered || '').replace(/<[^>]*>/g, '').trim().toLowerCase() === wanted ? 1 : 0;
+      return bExact - aExact;
+    });
+  }
 
   const metas = posts.map((post) => ({
     id: post.slug,

@@ -258,15 +258,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.5');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.5');
+  assert.equal(manifest.version, '1.0.6');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.6');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.5');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.6');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -324,4 +324,18 @@ test('series stream returns no streams when player API fails', async () => {
     : new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } }));
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/from-qzknu.json'));
   assert.deepEqual(await res.json(), { streams: [] });
+});
+
+const SEARCH_RESULTS = [
+  { slug: 'stranger-things-tales-from-85', title: { rendered: 'Stranger Things: Tales from 85' }, date: '2025-01-01T00:00:00' },
+  { slug: 'from-qzknu', title: { rendered: 'From' }, date: '2022-02-20T00:00:00' }
+];
+
+test('series search orders by relevance and puts exact title first', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response(JSON.stringify(SEARCH_RESULTS), { headers: { 'content-type': 'application/json' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/series/nuvio-series/search=from.json'));
+  const body = await res.json();
+  assert.equal(urls[0].includes('orderby=relevance'), true);
+  assert.deepEqual(body.metas.map((m) => m.id), ['from-qzknu', 'stranger-things-tales-from-85']);
 });
