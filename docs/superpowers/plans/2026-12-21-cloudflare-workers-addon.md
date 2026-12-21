@@ -64,7 +64,7 @@ Assert: id `nuvio-movies` → fetch URL tanpa parameter `search`; id `"dune part
 
 - [ ] **Step 6: Implementasi handler katalog di `worker.js`**
 
-Gunakan `encodeURIComponent(id)` hanya bila id bukan katalog bawaan. `resp.json()` dibungkus `try/catch`, `Array.isArray` guard, `per_page=20&_embed=true`.
+Gunakan `encodeURIComponent(id)` hanya bila id bukan katalog bawaan. `resp.json()` dibungkus `try/catch`, `Array.isArray` guard, `per_page=100&_embed=true`.
 
 - [ ] **Step 7: Jalankan tes katalog**
 

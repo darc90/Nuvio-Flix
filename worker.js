@@ -6,14 +6,14 @@ const CORS = {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.0',
+  version: '1.0.1',
   name: 'Nuvio Flix',
   description: 'Custom Stremio addon for OnlyFlix catalog and streams',
   resources: ['catalog', 'stream'],
   types: ['movie', 'series'],
   catalogs: [
-    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies', extra: [{ name: 'search', isRequired: false }] },
-    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series', extra: [{ name: 'search', isRequired: false }] }
+    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies', extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] },
+    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series', extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] }
   ]
 };
 
@@ -35,9 +35,10 @@ function safeDecode(value) {
   }
 }
 
-async function handleCatalog(type, term) {
+async function handleCatalog(type, term, skip) {
   const search = term ? `search=${encodeURIComponent(term)}&` : '';
-  const url = `https://onlyflix.to/wp-json/wp/v2/posts?${search}per_page=20&_embed=true`;
+  const offset = skip ? `offset=${skip}&` : '';
+  const url = `https://onlyflix.to/wp-json/wp/v2/posts?${search}${offset}per_page=100&_fields=slug,title,date,featured_media`;
 
   let posts;
   try {
@@ -91,19 +92,21 @@ export default {
 
     if (rawPath === '/manifest.json') return json(MANIFEST);
 
-    const catalogMatch = rawPath.match(/^\/catalog\/([^/]+)\/([^/]+?)(?:\/(search=[^/]+))?\.json$/);
+    const catalogMatch = rawPath.match(/^\/catalog\/([^/]+)\/([^/]+?)(?:\/([^/]+))?\.json$/);
     if (catalogMatch) {
       const type = safeDecode(catalogMatch[1]);
       const id = safeDecode(catalogMatch[2]);
-      const extra = catalogMatch[3] === undefined ? undefined : safeDecode(catalogMatch[3]);
-      if (type === null || id === null || extra === null) return json({ error: 'Not found' }, 404);
+      const rawExtra = catalogMatch[3] === undefined ? undefined : safeDecode(catalogMatch[3]);
+      if (type === null || id === null || rawExtra === null) return json({ error: 'Not found' }, 404);
+
+      const extra = new URLSearchParams(rawExtra ?? '');
+      const rawSkip = extra.get('skip');
+      if (rawSkip !== null && !/^\d+$/.test(rawSkip)) return json({ error: 'Not found' }, 404);
+      const skip = rawSkip === null ? 0 : Number(rawSkip);
 
       let term = BUILTIN_CATALOGS.includes(id) ? '' : id;
-      if (extra !== undefined) {
-        if (!extra.startsWith('search=')) return json({ error: 'Not found' }, 404);
-        term = extra.slice('search='.length);
-      }
-      return json(await handleCatalog(type, term));
+      if (extra.has('search')) term = extra.get('search') || '';
+      return json(await handleCatalog(type, term, skip));
     }
 
     const streamMatch = rawPath.match(/^\/stream\/([^/]+)\/([^/]+)\.json$/);

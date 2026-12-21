@@ -47,7 +47,7 @@ test('catalog uses recent posts for built-in catalog id', async () => {
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(urls[0].includes('search='), false);
-  assert.equal(urls[0].includes('per_page=20'), true);
+  assert.equal(urls[0].includes('per_page=100'), true);
   assert.equal(body.metas.length, 1);
   assert.equal(body.metas[0].id, 'dune-part-three');
   assert.equal(body.metas[0].type, 'movie');
@@ -119,14 +119,6 @@ test('catalog meta uses Stremio name and releaseInfo fields', async () => {
   assert.equal(meta.releaseInfo, '2026');
 });
 
-test('manifest catalogs declare search as an extra', async () => {
-  const w = await loadWorker();
-  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
-  const manifest = await res.json();
-  assert.deepEqual(manifest.catalogs[0].extra, [{ name: 'search', isRequired: false }]);
-  assert.deepEqual(manifest.catalogs[1].extra, [{ name: 'search', isRequired: false }]);
-});
-
 test('catalog handles Stremio search extra segment', async () => {
   const w = await loadWorker();
   const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
@@ -154,4 +146,58 @@ test('stream rejects encoded path traversal slug with 404 and no fetch', async (
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/..%2Fadmin.json'));
   assert.equal(res.status, 404);
   assert.deepEqual(urls, []);
+});
+
+test('manifest catalogs declare search and skip extras', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
+  const manifest = await res.json();
+  const extras = [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }];
+  assert.deepEqual(manifest.catalogs[0].extra, extras);
+  assert.deepEqual(manifest.catalogs[1].extra, extras);
+});
+
+test('catalog requests 100 posts per page so Stremio keeps paginating', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  assert.equal(urls[0].includes('per_page=100'), true);
+});
+
+test('catalog skip extra maps to API offset', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies/skip=100.json'));
+  assert.equal(urls[0].includes('offset=100'), true);
+  assert.equal(urls[0].includes('search='), false);
+});
+
+test('catalog combines search and skip extras in one segment', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies/search=dune&skip=100.json'));
+  assert.equal(urls[0].includes('search=dune'), true);
+  assert.equal(urls[0].includes('offset=100'), true);
+});
+
+test('catalog id-as-search works together with skip', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/dune%20part%20two/skip=200.json'));
+  assert.equal(urls[0].includes('search=dune%20part%20two'), true);
+  assert.equal(urls[0].includes('offset=200'), true);
+});
+
+test('catalog rejects non-numeric skip with 404 JSON', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies/skip=abc.json'));
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { error: 'Not found' });
+});
+test('catalog requests a small field set instead of a heavy embed payload', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  assert.equal(urls[0].includes('_fields=slug,title,date,featured_media'), true);
+  assert.equal(urls[0].includes('_embed=true'), false);
 });
