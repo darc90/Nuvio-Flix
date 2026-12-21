@@ -5,7 +5,7 @@
 ## Goal
 Replace generic source labels ("Server 1"–"Server 4") with labels of the form
 `OnlyFlix [host] . [resolution] . [quality]`, and make the Nuvio Flix addon
-show the existing `nuvio-tray.png` in Nuvio's Addon list.
+show `NuvioFlix.png` (resized to 256x256) in Nuvio's Addon list.
 
 ## Decisions (confirmed with user)
 - Host names are the real hostnames: `vpn84`, `cdnm.ink`, `nontongo`, `vidfast`.
@@ -18,8 +18,8 @@ show the existing `nuvio-tray.png` in Nuvio's Addon list.
   workers.dev deployment, not only the production one).
 
 ## Label construction
-- `name`: `OnlyFlix ${host}`.
-- `title` and `description`: `OnlyFlix ${host} . ${resolution} . ${quality}`.
+- `name`: `OnlyFlix` only.
+- `title` and `description`: `${HOST} . ${resolution} . ${quality}` (uppercase host, e.g. `VPN84 . 1080p . HD`).
 - Resolution sources, in order: `RESOLUTION=WxH` in the HLS playlist
   (vpn84), `HD 1080p`-style text on the OnlyFlix detail page, then `1080p`.
 - Playlist fetch uses a 3 s timeout; any error is ignored and falls back.
@@ -28,7 +28,7 @@ show the existing `nuvio-tray.png` in Nuvio's Addon list.
 
 ## Logo delivery
 - Constant `LOGO_BASE64` holds the base64 of
-  `C:\Users\bayua\OneDrive\Documents\[AI CUSTOM]\Nuvio Local\assets\nuvio-tray.png`.
+  `C:\Users\bayua\OneDrive\Documents\[AI CUSTOM]\Nuvio Local\assets\NuvioFlix.png`.
 - `GET /logo.png` decodes it to bytes and returns `image/png` with CORS and
   a one-day cache header.
 - `/manifest.json` returns `{ ...MANIFEST, logo: new URL('/logo.png', request.url).href }`.

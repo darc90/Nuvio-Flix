@@ -88,12 +88,13 @@ test('stream builds four labeled servers from IMDb id', async () => {
   assert.equal(urls[0], 'https://onlyflix.to/dune-part-three/');
   const body = await res.json();
   const labels = body.streams.map((s) => s.name);
-  assert.deepEqual(labels, ['OnlyFlix vpn84', 'OnlyFlix cdnm.ink', 'OnlyFlix nontongo', 'OnlyFlix vidfast']);
+  assert.deepEqual(labels, ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  for (const stream of body.streams) assert.equal(stream.title.includes('OnlyFlix'), false);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'OnlyFlix vpn84 . 1080p . HD',
-    'OnlyFlix cdnm.ink . 1080p . HD',
-    'OnlyFlix nontongo . 1080p . HD',
-    'OnlyFlix vidfast . 1080p . HD'
+    'VPN84 . 1080p . HD',
+    'CDNM.INK . 1080p . HD',
+    'NONTONGO . 1080p . HD',
+    'VIDFAST . 1080p . HD'
   ]);
   for (const stream of body.streams) assert.equal(stream.description, stream.title);
   assert.deepEqual(body.streams.map((s) => s.url), [
@@ -111,8 +112,8 @@ test('stream detects HLS resolution from playlist for vpn84 only', async () => {
   const w = await loadWorker();
   mockStreamFetch({ playlist: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160\n4k.m3u8\n' });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[0].title, 'OnlyFlix vpn84 . 2160p . HD');
-  assert.equal(body.streams[1].title, 'OnlyFlix cdnm.ink . 1080p . HD');
+  assert.equal(body.streams[0].title, 'VPN84 . 2160p . HD');
+  assert.equal(body.streams[1].title, 'CDNM.INK . 1080p . HD');
 });
 
 test('stream reads resolution and quality badge from the OnlyFlix page', async () => {
@@ -120,7 +121,7 @@ test('stream reads resolution and quality badge from the OnlyFlix page', async (
   const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--hd" aria-label="Video quality: HD">HD</span></body></html>';
   mockStreamFetch({ page });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[2].title, 'OnlyFlix nontongo . 720p . HD');
+  assert.equal(body.streams[2].title, 'NONTONGO . 720p . HD');
 });
 
 test('stream falls back to 1080p HD when the playlist probe fails', async () => {
@@ -128,7 +129,7 @@ test('stream falls back to 1080p HD when the playlist probe fails', async () => 
   mockStreamFetch({ playlistFails: true });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
   assert.equal(body.streams.length, 4);
-  assert.equal(body.streams[0].title, 'OnlyFlix vpn84 . 1080p . HD');
+  assert.equal(body.streams[0].title, 'VPN84 . 1080p . HD');
 });
 
 test('stream probes only the HLS server playlist', async () => {
@@ -268,14 +269,14 @@ test('manifest logo follows the deployment origin', async () => {
   assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png');
 });
 
-test('logo endpoint serves the exact Nuvio tray PNG with CORS', async () => {
+test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/logo.png'));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'image/png');
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const bytes = Buffer.from(await res.arrayBuffer());
-  const expected = await readFile(new URL('../assets/nuvio-tray.png', import.meta.url));
+  const expected = await readFile(new URL('../assets/NuvioFlix.png', import.meta.url));
   assert.equal(bytes.length, expected.length);
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(bytes.equals(expected), true);
