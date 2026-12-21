@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.13',
+  version: '1.0.15',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -311,10 +311,11 @@ async function handleStream(id, type) {
 
   const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
   const heroQuality = page.match(/player-poster__quality[^>]*>[ ]*([A-Z0-9]+)/i)?.[1];
-  const quality = (heroQuality
+  let quality = (heroQuality
     || page.match(/of-quality-badge--([a-z0-9]+)/i)?.[1]
     || page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
     || 'HD').toUpperCase();
+  if (quality === 'CAM') quality = 'HD';
   const hlsResolution = await detectPlaylistResolution(tt);
   const servers = [
     { host: 'vpn84', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, notWebReady: false, resolution: hlsResolution || pageResolution || '1080p' },
