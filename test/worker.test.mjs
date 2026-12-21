@@ -253,3 +253,30 @@ test('catalog requests a small field set instead of a heavy embed payload', asyn
   assert.equal(urls[0].includes('_fields=slug,title,date,featured_media'), true);
   assert.equal(urls[0].includes('_embed=true'), false);
 });
+test('manifest exposes a request-derived logo URL and version 1.0.2', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
+  const manifest = await res.json();
+  assert.equal(manifest.version, '1.0.2');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png');
+});
+
+test('manifest logo follows the deployment origin', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
+  const manifest = await res.json();
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png');
+});
+
+test('logo endpoint serves the exact Nuvio tray PNG with CORS', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/logo.png'));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const expected = await readFile(new URL('../assets/nuvio-tray.png', import.meta.url));
+  assert.equal(bytes.length, expected.length);
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(bytes.equals(expected), true);
+});
