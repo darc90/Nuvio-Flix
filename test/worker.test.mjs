@@ -140,7 +140,7 @@ test('stream probes the HLS playlist and fetches HDHub', async () => {
   await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
   assert.equal(urls.length, 3);
   assert.equal(urls[1], 'https://v.vpn84.xyz/tt1234567/index.m3u8');
-  assert.equal(urls[2], 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjIxNDc0ODM2NDgsInNvcnQiOiJkZXNjIn0=/stream/movie/tt1234567.json');
+  assert.equal(urls[2], 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=/stream/movie/tt1234567.json');
 });
 
 test('stream returns no streams when detail page has no IMDb id', async () => {
@@ -254,15 +254,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.12');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.12');
+  assert.equal(manifest.version, '1.0.13');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.13');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.12');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.13');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -308,7 +308,7 @@ test('series stream uses OnlyFlix native players', async () => {
   assert.deepEqual(urls, [
     'https://onlyflix.to/series/from-qzknu/',
     'https://onlyflix.to/ofx-players/1546093?type=episode',
-    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjIxNDc0ODM2NDgsInNvcnQiOiJkZXNjIn0=/stream/series/from-qzknu.json'
+    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=/stream/series/from-qzknu.json'
   ]);
   assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
@@ -375,7 +375,7 @@ test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slu
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
 });
 
-const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjIxNDc0ODM2NDgsInNvcnQiOiJkZXNjIn0=';
+const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=';
 const HDHUB_MOVIE_URL = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}/stream/movie/tt1234567.json`;
 const HDHUB_MOVIE = { streams: [
   { name: '🌟 Donation needed.', url: 'https://hdhub.thevolecitor.qzz.io/donation.html' },
@@ -545,10 +545,11 @@ test('stream HDHub fetch uses an abort timeout', async () => {
   assert.equal(hdhubInit?.signal instanceof AbortSignal, true);
 });
 
-test('stream enforces the 2GB HDHub cap and the 1080p/720p allowlist', async () => {
+test('stream enforces the 3GB HDHub cap and the 1080p/720p allowlist', async () => {
   const w = await loadWorker();
-  const max = 2147483648;
+  const max = 3000000000;
   const urls = mockMovieWithHdHub(() => hdHubJson({ streams: [
+    { name: 'HdHub 1080p', url: 'https://cdn.example/big1080.mkv', behaviorHints: { videoSize: 2974264852 } },
     { name: 'HdHub 1080p', url: 'https://cdn.example/exact.mkv', behaviorHints: { videoSize: max } },
     { name: 'HdHub 1080p', url: 'https://cdn.example/over.mkv', behaviorHints: { videoSize: max + 1 } },
     { name: 'HdHub 2160p', url: 'https://cdn.example/uhd.mkv', behaviorHints: { videoSize: 1000000000 } },
@@ -557,8 +558,9 @@ test('stream enforces the 2GB HDHub cap and the 1080p/720p allowlist', async () 
   ] }));
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
-  assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(4).map((s) => s.title), ['HdHub . 1080p . HD', 'HdHub . 720p . HD']);
-  assert.equal(body.streams[4].behaviorHints.videoSize, max);
+  assert.equal(body.streams.length, 7);
+  assert.deepEqual(body.streams.slice(4).map((s) => s.title), ['HdHub . 1080p . HD', 'HdHub . 1080p . HD', 'HdHub . 720p . HD']);
+  assert.equal(body.streams[4].behaviorHints.videoSize, 2974264852);
   assert.equal(body.streams[5].behaviorHints.videoSize, max);
-});
+  assert.equal(body.streams[6].behaviorHints.videoSize, max);
+});
