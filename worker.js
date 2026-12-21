@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.8',
+  version: '1.0.9',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -279,14 +279,14 @@ function parseImdbId(id) {
 }
 
 async function handleStream(id, type) {
-  if (!id) return { streams: [] };
+if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
   const slug = await resolveSlug(parsed ? parsed.base : id, type);
-  if (!slug) return { streams: [] };
   if (type === 'series') {
-    const onlyFlix = await handleSeriesStream(slug);
+    const onlyFlix = slug ? await handleSeriesStream(slug) : { streams: [] };
     return { streams: [...onlyFlix.streams, ...await fetchHdHubStreams(id, type)] };
   }
+  if (!slug) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
 
   let page;
   try {
