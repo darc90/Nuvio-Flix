@@ -8,7 +8,7 @@ URL manifest: https://nuvio-flix.bayu-projects.workers.dev/manifest.json
 
 Di Stremio: **Add-ons** → **Install from URL** → tempel URL manifest di atas → **Install**.
 
-Katalog **Nuvio Movies** / **Nuvio Series** memuat seluruh judul OnlyFlix secara bertahap saat di-scroll (Stremio `skip`, 100 judul per halaman); kolom pencarian katalog juga tersedia. Setiap judul memuat empat server stream (vpn84, cdnm.ink, nontongo, vidfast).
+Katalog **Nuvio Movies** / **Nuvio Series** memuat seluruh judul OnlyFlix secara bertahap saat di-scroll (Stremio `skip`, 100 judul per halaman); kolom pencarian katalog juga tersedia. Setiap judul memuat empat server stream (vpn84, cdnm.ink, nontongo, vidfast) dengan label `OnlyFlix [nama server] . [resolusi] . [kualitas]`; resolusi dibaca otomatis dari playlist HLS bila tersedia, jika tidak `1080p . HD`. Logo addon di Daftar Addon memakai `nuvio-tray.png` yang dilayani Worker di `/logo.png`.
 
 ## Deploy ulang
 
