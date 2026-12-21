@@ -272,11 +272,21 @@ async function fetchHdHubStreams(id, type) {
   }
 }
 
+function parseImdbId(id) {
+  const match = String(id).match(/^(tt\d{7,8})(?::(\d+):(\d+))?$/);
+  if (!match) return null;
+  return { base: match[1], season: match[2] || null, episode: match[3] || null };
+}
+
 async function handleStream(id, type) {
   if (!id) return { streams: [] };
-  const slug = await resolveSlug(id, type);
+  const parsed = parseImdbId(id);
+  const slug = await resolveSlug(parsed ? parsed.base : id, type);
   if (!slug) return { streams: [] };
-  if (type === 'series') return handleSeriesStream(slug);
+  if (type === 'series') {
+    const onlyFlix = await handleSeriesStream(slug);
+    return { streams: [...onlyFlix.streams, ...await fetchHdHubStreams(id, type)] };
+  }
 
   let page;
   try {
@@ -347,7 +357,7 @@ export default {
     if (streamMatch) {
       const type = safeDecode(streamMatch[1]);
       const id = safeDecode(streamMatch[2]);
-      if (type === null || id === null || !/^[a-z0-9-]+$/.test(id)) return json({ error: 'Not found' }, 404);
+      if (type === null || id === null || !/^(?:[a-z0-9-]+|tt\d{7,8}(?::\d+:\d+)?)$/.test(id)) return json({ error: 'Not found' }, 404);
       return json(await handleStream(id, type));
     }
 

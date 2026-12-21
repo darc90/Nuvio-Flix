@@ -297,14 +297,17 @@ test('series catalog reads the tvshows REST endpoint', async () => {
 
 test('series stream uses OnlyFlix native players', async () => {
   const w = await loadWorker();
-  const urls = mockFetch((url) => url.includes('ofx-players')
-    ? new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } })
-    : new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } }));
+  const urls = mockFetch((url) => {
+    if (url.includes('ofx-players')) return new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('/stream/series/from-qzknu.json')) return new Response('{"streams":[]}', { headers: { 'content-type': 'application/json' } });
+    return new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/from-qzknu.json'));
   const body = await res.json();
   assert.deepEqual(urls, [
     'https://onlyflix.to/series/from-qzknu/',
-    'https://onlyflix.to/ofx-players/1546093?type=episode'
+    'https://onlyflix.to/ofx-players/1546093?type=episode',
+    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/stream/series/from-qzknu.json'
   ]);
   assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
@@ -432,4 +435,53 @@ test('stream keeps OnlyFlix streams when HDHub returns malformed JSON', async ()
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
   assert.equal(body.streams.length, 4);
+});
+const HDHUB_SERIES = { streams: [
+  { name: '🌟 Donation needed.', url: 'https://hdhub.thevolecitor.qzz.io/donation.html' },
+  { name: '4KHDHub 4K', url: 'https://r2.example/FROM.S01E01.2160p.mkv', behaviorHints: { notWebReady: true } },
+  { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/124364:1:1/1080p.m3u8' }
+] };
+const hdHubSeriesUrl = (id) => `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}/stream/series/${id}.json`;
+function mockSeriesWithHdHub(hdHubId, hdHubHandler) {
+  const target = hdHubSeriesUrl(hdHubId);
+  return mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return hdHubJson(CINEMETA_SERIES);
+    if (url.includes('/wp-json/wp/v2/tvshows?')) return hdHubJson([SERIES_POST]);
+    if (url.includes('ofx-players')) return hdHubJson(SERIES_PLAYERS);
+    if (url === target) return hdHubHandler(url);
+    return new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+}
+
+test('series stream appends episode-specific HDHub streams', async () => {
+  const w = await loadWorker();
+  const urls = mockSeriesWithHdHub('tt9813792:1:1', () => hdHubJson(HDHUB_SERIES));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792:1:1.json'));
+  assert.equal(res.status, 200);
+  assert.equal(urls[0], 'https://v3-cinemeta.strem.io/meta/series/tt9813792.json');
+  assert.equal(urls[1].includes('search=From'), true);
+  assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
+  assert.equal(urls.includes(hdHubSeriesUrl('tt9813792:1:1')), true);
+  const body = await res.json();
+  assert.equal(body.streams.length, 5);
+  assert.deepEqual(body.streams.slice(0, 3).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  assert.deepEqual(body.streams.slice(3).map((s) => s.name), ['HDHub', 'HDHub']);
+  assert.deepEqual(body.streams.slice(3).map((s) => s.title), ['4KHDHub . 2160p . 4K', 'HdHub . 1080p . HD']);
+});
+
+test('series stream without episode uses season-pack HDHub endpoint', async () => {
+  const w = await loadWorker();
+  const urls = mockSeriesWithHdHub('tt9813792', () => hdHubJson(HDHUB_SERIES));
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792.json'))).json();
+  assert.equal(urls.includes(hdHubSeriesUrl('tt9813792')), true);
+  assert.equal(body.streams.length, 5);
+  assert.deepEqual(body.streams.slice(3).map((s) => s.name), ['HDHub', 'HDHub']);
+});
+
+test('series route accepts IMDb id with season and episode', async () => {
+  const w = await loadWorker();
+  mockFetch(() => hdHubJson({ meta: {} }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792:1:1.json'));
+  assert.equal(res.status, 200);
+  assert.notDeepEqual(await res.json(), { error: 'Not found' });
 });
