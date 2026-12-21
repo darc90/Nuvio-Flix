@@ -118,7 +118,8 @@ function playerHostLabel(url) {
 function parsePlayerQuality(raw) {
   const text = String(raw || '');
   const resolution = normalizeResolution(text.match(/\b(\d{3,4})p\b/i)?.[1]);
-  const quality = (text.match(/\b(4K|HD|SD|CAM)\b/i)?.[1] || 'HD').toUpperCase();
+  let quality = (text.match(/\b(4K|HD|SD|CAM)\b/i)?.[1] || 'HD').toUpperCase();
+  if (quality === 'CAM') quality = 'HD';
   return { resolution: resolution || '1080p', quality };
 }
 
@@ -309,8 +310,10 @@ async function handleStream(id, type) {
   const tt = match[0];
 
   const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
-  const quality = (page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
+  const heroQuality = page.match(/player-poster__quality[^>]*>[ ]*([A-Z0-9]+)/i)?.[1];
+  const quality = (heroQuality
     || page.match(/of-quality-badge--([a-z0-9]+)/i)?.[1]
+    || page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
     || 'HD').toUpperCase();
   const hlsResolution = await detectPlaylistResolution(tt);
   const servers = [
