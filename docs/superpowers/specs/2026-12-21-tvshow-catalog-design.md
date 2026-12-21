@@ -26,3 +26,7 @@ contain no IMDb id, so the four movie server URL patterns cannot be reused.
    parsing from player URLs and `quality` fields.
 3. Search uses `orderby=relevance` and an exact-title boost so `from-qzknu` is first.
 4. Deploy, verify `from-qzknu` appears and has streams, merge to main.
+
+
+## Follow-up (duplicate avoidance)
+Custom catalogs were removed from the manifest to avoid duplicate entries in Nuvio Search. Streams are now keyed by IMDb ID from Nuvio's built-in catalog and resolved to OnlyFlix slugs at request time. FrameX is not added as a catalog or stream source.

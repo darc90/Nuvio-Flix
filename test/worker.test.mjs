@@ -35,7 +35,8 @@ test('manifest endpoint returns Stremio manifest with CORS', async () => {
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const manifest = await res.json();
   assert.equal(manifest.id, 'org.nuvioflix');
-  assert.deepEqual(manifest.resources, ['catalog', 'stream']);
+  assert.deepEqual(manifest.resources, ['stream']);
+  assert.equal(manifest.catalogs, undefined);
   assert.deepEqual(manifest.types, ['movie', 'series']);
   assert.equal(manifest.idPrefixes, undefined);
 });
@@ -201,14 +202,7 @@ test('stream rejects encoded path traversal slug with 404 and no fetch', async (
   assert.deepEqual(urls, []);
 });
 
-test('manifest catalogs declare search and skip extras', async () => {
-  const w = await loadWorker();
-  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
-  const manifest = await res.json();
-  const extras = [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }];
-  assert.deepEqual(manifest.catalogs[0].extra, extras);
-  assert.deepEqual(manifest.catalogs[1].extra, extras);
-});
+
 
 test('catalog requests 100 posts per page so Stremio keeps paginating', async () => {
   const w = await loadWorker();
@@ -258,15 +252,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.6');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.6');
+  assert.equal(manifest.version, '1.0.7');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.7');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.6');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.7');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -338,4 +332,40 @@ test('series search orders by relevance and puts exact title first', async () =>
   const body = await res.json();
   assert.equal(urls[0].includes('orderby=relevance'), true);
   assert.deepEqual(body.metas.map((m) => m.id), ['from-qzknu', 'stranger-things-tales-from-85']);
+});
+
+const CINEMETA_MOVIE = { meta: { id: 'tt1234567', name: 'Dune: Part Three', releaseInfo: '2026' } };
+const CINEMETA_SERIES = { meta: { id: 'tt9813792', name: 'From', releaseInfo: '2022\u2013' } };
+const SERIES_POST = { slug: 'from-qzknu', title: { rendered: 'From' }, date: '2022-02-20T00:00:00' };
+
+test('stream maps an IMDb movie id from the built-in catalog to an OnlyFlix slug', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return new Response(JSON.stringify(CINEMETA_MOVIE), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('/wp-json/wp/v2/posts?')) return new Response(JSON.stringify([POST]), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('index.m3u8')) return new Response(PLAYLIST, { headers: { 'content-type': 'application/x-mpegURL' } });
+    return new Response(STREAM_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'));
+  const body = await res.json();
+  assert.equal(urls[0], 'https://v3-cinemeta.strem.io/meta/movie/tt1234567.json');
+  assert.equal(urls[1].includes('search=Dune%3A%20Part%20Three'), true);
+  assert.equal(urls[2], 'https://onlyflix.to/dune-part-three/');
+  assert.equal(body.streams.length, 4);
+});
+
+test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slug', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return new Response(JSON.stringify(CINEMETA_SERIES), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('/wp-json/wp/v2/tvshows?')) return new Response(JSON.stringify([SERIES_POST]), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('ofx-players')) return new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } });
+    return new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792.json'));
+  const body = await res.json();
+  assert.equal(urls[0], 'https://v3-cinemeta.strem.io/meta/series/tt9813792.json');
+  assert.equal(urls[1].includes('search=From'), true);
+  assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
 });

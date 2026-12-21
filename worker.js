@@ -17,15 +17,11 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.6',
+  version: '1.0.7',
   name: 'Nuvio Flix',
-  description: 'Custom Stremio addon for OnlyFlix catalog and streams',
-  resources: ['catalog', 'stream'],
-  types: ['movie', 'series'],
-  catalogs: [
-    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies', extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] },
-    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series', extra: [{ name: 'search', isRequired: false }, { name: 'skip', isRequired: false }] }
-  ]
+  description: 'Streams from OnlyFlix using the catalogs built into Nuvio',
+  resources: ['stream'],
+  types: ['movie', 'series']
 };
 
 const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
@@ -156,13 +152,59 @@ async function handleSeriesStream(id) {
   };
 }
 
+function decodeEntities(text) {
+  return String(text || '')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+function normalizeTitle(text) {
+  return decodeEntities(text).replace(/<[^>]*>/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+async function resolveSlug(id, type) {
+  if (!/^tt\d{7,8}$/.test(id)) return id;
+
+  let meta;
+  try {
+    const response = await fetch(`https://v3-cinemeta.strem.io/meta/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA } });
+    meta = (await response.json()).meta;
+  } catch {
+    return null;
+  }
+  const title = decodeEntities(meta?.name || '').replace(/<[^>]*>/g, '').trim();
+  const year = String(meta?.releaseInfo || '').match(/\d{4}/)?.[0];
+  if (!title || !year) return null;
+
+  const endpoint = type === 'series' ? 'tvshows' : 'posts';
+  let posts;
+  try {
+    const response = await fetch(`https://onlyflix.to/wp-json/wp/v2/${endpoint}?search=${encodeURIComponent(title)}&orderby=relevance&per_page=100&_fields=slug,title,date`, { headers: { 'User-Agent': BROWSER_UA } });
+    posts = await response.json();
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(posts)) return null;
+
+  const wanted = normalizeTitle(title);
+  const match = posts.find((post) =>
+    normalizeTitle(post.title?.rendered) === wanted && post.date?.slice(0, 4) === year);
+  return match?.slug || null;
+}
+
 async function handleStream(id, type) {
   if (!id) return { streams: [] };
-  if (type === 'series') return handleSeriesStream(id);
+  const slug = await resolveSlug(id, type);
+  if (!slug) return { streams: [] };
+  if (type === 'series') return handleSeriesStream(slug);
 
   let page;
   try {
-    const response = await fetch(`https://onlyflix.to/${id}/`, { headers: { 'User-Agent': BROWSER_UA } });
+    const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
     page = await response.text();
   } catch {
     return { streams: [] };
