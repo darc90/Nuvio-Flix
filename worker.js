@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.11',
+  version: '1.0.12',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -26,8 +26,11 @@ const MANIFEST = {
 
 const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9';
+const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjIxNDc0ODM2NDgsInNvcnQiOiJkZXNjIn0=';
 const HDHUB_BASE = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}`;
+const HDHUB_SETTINGS = JSON.parse(atob(HDHUB_CONFIG));
+const HDHUB_QUALITIES = new Set(String(HDHUB_SETTINGS.qualities || '').split(',').map((q) => q.trim()).filter(Boolean));
+const HDHUB_MAX_SIZE = Number(HDHUB_SETTINGS.maxVideoSize) || 0;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -209,7 +212,7 @@ function hdHubResolution(text) {
   const value = cleanHdHubText(text);
   if (/\b4K\b/i.test(value)) return '2160p';
   const match = value.match(/\b(2160|1080|720|480)p\b/i);
-  return match ? `${match[1]}p` : '1080p';
+  return match ? `${match[1]}p` : null;
 }
 
 function hdHubQuality(text) {
@@ -250,13 +253,17 @@ function toHdHubStream(entry) {
   if (/donation|discord|no streams found/i.test(nameText)) return null;
   const url = String(entry?.url || '');
   if (!isPlayableHdHubUrl(url)) return null;
-  const label = `${hdHubSource(nameText, url)} . ${hdHubResolution(`${nameText} ${url}`)} . ${hdHubQuality(nameText)}`;
   const behaviorHints = entry.behaviorHints && typeof entry.behaviorHints === 'object'
     ? entry.behaviorHints
     : { notWebReady: false };
+  const videoSize = Number(behaviorHints.videoSize);
+  if (!Number.isFinite(videoSize) || videoSize <= 0) return null;
+  if (videoSize > HDHUB_MAX_SIZE) return null;
+  const resolution = hdHubResolution(`${nameText} ${url}`);
+  if (!HDHUB_QUALITIES.has(resolution)) return null;
+  const label = `${hdHubSource(nameText, url)} . ${resolution} . ${hdHubQuality(nameText)}`;
   return { name: 'HDHub', title: label, description: label, url, behaviorHints };
 }
-
 async function fetchHdHubStreams(id, type) {
   try {
     const response = await fetch(`${HDHUB_BASE}/stream/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(5000) });
