@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.7',
+  version: '1.0.8',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix using the catalogs built into Nuvio',
   resources: ['stream'],
