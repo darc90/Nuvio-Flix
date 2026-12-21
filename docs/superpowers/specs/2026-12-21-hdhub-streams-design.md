@@ -64,3 +64,7 @@ dobel.
 4. Deploy via `npx.cmd --yes wrangler deploy`, verifikasi manifest, movie,
    series, dan slug lama secara live.
 5. Commit/push ke `worker-cloudflare`, merge ke `main`, push `main`.
+
+## Catatan implementasi
+
+Versi final yang di-deploy adalah `1.0.11`. Selain rencana awal, HDHub tetap ditampilkan saat OnlyFlix tidak menemukan judul atau halaman detailnya tidak memiliki IMDb id, entri promo dibuang juga berdasarkan nama, dan fetch HDHub memakai `AbortSignal.timeout(5000)`.

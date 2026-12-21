@@ -34,6 +34,7 @@ test('manifest endpoint returns Stremio manifest with CORS', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const manifest = await res.json();
+  assert.equal(manifest.description, 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio');
   assert.equal(manifest.id, 'org.nuvioflix');
   assert.deepEqual(manifest.resources, ['stream']);
   assert.equal(manifest.catalogs, undefined);
@@ -133,7 +134,7 @@ test('stream falls back to 1080p HD when the playlist probe fails', async () => 
   assert.equal(body.streams[0].title, 'VPN84 . 1080p . HD');
 });
 
-test('stream probes only the HLS server playlist', async () => {
+test('stream probes the HLS playlist and fetches HDHub', async () => {
   const w = await loadWorker();
   const urls = mockStreamFetch();
   await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
@@ -253,15 +254,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.10');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.10');
+  assert.equal(manifest.version, '1.0.11');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.11');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.10');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.11');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -384,7 +385,11 @@ const HDHUB_MOVIE = { streams: [
   { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/693134/1080p.m3u8' },
   { name: 'HdHub 720p', url: 'https://hubcloud.mov/drive/abc' },
   { name: 'Pixeldrain HD', url: 'https://pixeldrain.dev/api/file/3TmnUQou?download', behaviorHints: { notWebReady: true } },
-  { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/693134/1080p.m3u8' }
+  { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/693134/1080p.m3u8' },
+  { name: 'No streams found', url: 'https://cdn.example/promo.mp4' },
+  { name: 'Donation needed', url: 'https://cdn.example/donation.mp4' },
+  { name: 'Join the Discord server', url: 'https://cdn.example/discord.mp4' },
+  { name: 'HdHub 720p', url: 'https://drive.google.com/file/d/abc' },
 ] };
 function hdHubJson(body) {
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -521,4 +526,19 @@ test('stream still returns HDHub streams when OnlyFlix detail page has no IMDb i
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
   assert.deepEqual(body.streams.map((s) => s.name), ['HDHub', 'HDHub', 'HDHub']);
+});
+test('stream HDHub fetch uses an abort timeout', async () => {
+  const w = await loadWorker();
+  let hdhubInit;
+  mockFetch((url, init) => {
+    if (url.includes('v3-cinemeta.strem.io')) return hdHubJson(CINEMETA_MOVIE);
+    if (url.includes('/wp-json/wp/v2/posts?')) return hdHubJson([POST]);
+    if (url === HDHUB_MOVIE_URL) {
+      hdhubInit = init;
+      return new Response('{"streams":[]}', { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(STREAM_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'));
+  assert.equal(hdhubInit?.signal instanceof AbortSignal, true);
 });

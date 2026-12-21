@@ -17,9 +17,9 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.10',
+  version: '1.0.11',
   name: 'Nuvio Flix',
-  description: 'Streams from OnlyFlix using the catalogs built into Nuvio',
+  description: 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
   types: ['movie', 'series']
 };
@@ -200,7 +200,7 @@ async function resolveSlug(id, type) {
 
 function cleanHdHubText(text) {
   return String(text || '')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -246,9 +246,10 @@ function isPlayableHdHubUrl(raw) {
 }
 
 function toHdHubStream(entry) {
+  const nameText = cleanHdHubText(entry.name);
+  if (/donation|discord|no streams found/i.test(nameText)) return null;
   const url = String(entry?.url || '');
   if (!isPlayableHdHubUrl(url)) return null;
-  const nameText = cleanHdHubText(entry.name);
   const label = `${hdHubSource(nameText, url)} . ${hdHubResolution(`${nameText} ${url}`)} . ${hdHubQuality(nameText)}`;
   const behaviorHints = entry.behaviorHints && typeof entry.behaviorHints === 'object'
     ? entry.behaviorHints
@@ -258,7 +259,7 @@ function toHdHubStream(entry) {
 
 async function fetchHdHubStreams(id, type) {
   try {
-    const response = await fetch(`${HDHUB_BASE}/stream/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA } });
+    const response = await fetch(`${HDHUB_BASE}/stream/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(5000) });
     const payload = await response.json();
     const entries = Array.isArray(payload?.streams) ? payload.streams : [];
     const seen = new Set();
@@ -279,7 +280,7 @@ function parseImdbId(id) {
 }
 
 async function handleStream(id, type) {
-if (!id) return { streams: [] };
+  if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
   const slug = await resolveSlug(parsed ? parsed.base : id, type);
   if (type === 'series') {
@@ -288,7 +289,7 @@ if (!id) return { streams: [] };
   }
   if (!slug) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
 
-let page;
+  let page;
   try {
     const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
     page = await response.text();
@@ -312,7 +313,7 @@ let page;
     { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
   ];
 
-const onlyFlixStreams = servers.map((server) => {
+  const onlyFlixStreams = servers.map((server) => {
     const label = `${server.host.toUpperCase()} . ${server.resolution} . ${quality}`;
     return {
       name: 'OnlyFlix',
