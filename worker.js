@@ -59,6 +59,29 @@ async function handleCatalog(type, term, skip) {
   return { metas };
 }
 
+function normalizeResolution(height) {
+  const value = Number(height);
+  const standards = [2160, 1080, 720, 480, 360];
+  if (!Number.isFinite(value)) return null;
+  const closest = standards.reduce((best, candidate) =>
+    Math.abs(candidate - value) < Math.abs(best - value) ? candidate : best, standards[0]);
+  return `${closest}p`;
+}
+
+async function detectPlaylistResolution(tt) {
+  try {
+    const response = await fetch(`https://v.vpn84.xyz/${tt}/index.m3u8`, {
+      headers: { 'User-Agent': BROWSER_UA },
+      signal: AbortSignal.timeout(3000)
+    });
+    const playlist = await response.text();
+    const match = playlist.match(/RESOLUTION=\d+x(\d+)/i);
+    return match ? normalizeResolution(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function handleStream(id) {
   if (!id) return { streams: [] };
 
@@ -74,16 +97,31 @@ async function handleStream(id) {
   if (!match) return { streams: [] };
   const tt = match[0];
 
+  const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
+  const quality = (page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
+    || page.match(/of-quality-badge--([a-z0-9]+)/i)?.[1]
+    || 'HD').toUpperCase();
+  const hlsResolution = await detectPlaylistResolution(tt);
+  const servers = [
+    { host: 'vpn84', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, notWebReady: false, resolution: hlsResolution || pageResolution || '1080p' },
+    { host: 'cdnm.ink', url: `https://share.cdnm.ink/embed/imdb/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
+    { host: 'nontongo', url: `https://sv2.nontongo.stream/soap/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
+    { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
+  ];
+
   return {
-    streams: [
-      { name: 'Server 1', title: 'Direct HLS', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, behaviorHints: { notWebReady: false } },
-      { name: 'Server 2', title: 'CDN M', url: `https://share.cdnm.ink/embed/imdb/${tt}`, behaviorHints: { notWebReady: true } },
-      { name: 'Server 3', title: 'Non‑Tongo', url: `https://sv2.nontongo.stream/soap/movie/${tt}`, behaviorHints: { notWebReady: true } },
-      { name: 'Server 4', title: 'VidFast', url: `https://vidfast.vc/movie/${tt}`, behaviorHints: { notWebReady: true } }
-    ]
+    streams: servers.map((server) => {
+      const label = `OnlyFlix ${server.host} . ${server.resolution} . ${quality}`;
+      return {
+        name: `OnlyFlix ${server.host}`,
+        title: label,
+        description: label,
+        url: server.url,
+        behaviorHints: { notWebReady: server.notWebReady }
+      };
+    })
   };
 }
-
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });

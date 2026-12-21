@@ -68,14 +68,34 @@ test('catalog returns empty metas when API sends an error object', async () => {
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
   assert.deepEqual(await res.json(), { metas: [] });
 });
-test('stream builds four servers from IMDb id', async () => {
+const STREAM_PAGE = '<html><head><meta name="description" content="Watch online on OnlyFlix in HD 1080p." /></head><body>tt1234567</body></html>';
+const PLAYLIST = '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:9,\nseg.m4s\n';
+function mockStreamFetch({ page = STREAM_PAGE, playlist = PLAYLIST, playlistFails = false } = {}) {
+  return mockFetch((url) => {
+    if (url.includes('index.m3u8')) {
+      if (playlistFails) throw new Error('playlist offline');
+      return new Response(playlist, { headers: { 'content-type': 'application/x-mpegURL' } });
+    }
+    return new Response(page, { headers: { 'content-type': 'text/html' } });
+  });
+}
+
+test('stream builds four labeled servers from IMDb id', async () => {
   const w = await loadWorker();
-  const urls = mockFetch(() => new Response('<html><body>tt1234567</body></html>', { headers: { 'content-type': 'text/html' } }));
+  const urls = mockStreamFetch();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
   assert.equal(res.status, 200);
   assert.equal(urls[0], 'https://onlyflix.to/dune-part-three/');
   const body = await res.json();
-  assert.deepEqual(body.streams.map((s) => s.name), ['Server 1', 'Server 2', 'Server 3', 'Server 4']);
+  const labels = body.streams.map((s) => s.name);
+  assert.deepEqual(labels, ['OnlyFlix vpn84', 'OnlyFlix cdnm.ink', 'OnlyFlix nontongo', 'OnlyFlix vidfast']);
+  assert.deepEqual(body.streams.map((s) => s.title), [
+    'OnlyFlix vpn84 . 1080p . HD',
+    'OnlyFlix cdnm.ink . 1080p . HD',
+    'OnlyFlix nontongo . 1080p . HD',
+    'OnlyFlix vidfast . 1080p . HD'
+  ]);
+  for (const stream of body.streams) assert.equal(stream.description, stream.title);
   assert.deepEqual(body.streams.map((s) => s.url), [
     'https://v.vpn84.xyz/tt1234567/index.m3u8',
     'https://share.cdnm.ink/embed/imdb/tt1234567',
@@ -85,6 +105,38 @@ test('stream builds four servers from IMDb id', async () => {
   assert.equal(body.streams[0].behaviorHints.notWebReady, false);
   assert.equal(body.streams[1].behaviorHints.notWebReady, true);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
+});
+
+test('stream detects HLS resolution from playlist for vpn84 only', async () => {
+  const w = await loadWorker();
+  mockStreamFetch({ playlist: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160\n4k.m3u8\n' });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
+  assert.equal(body.streams[0].title, 'OnlyFlix vpn84 . 2160p . HD');
+  assert.equal(body.streams[1].title, 'OnlyFlix cdnm.ink . 1080p . HD');
+});
+
+test('stream reads resolution and quality badge from the OnlyFlix page', async () => {
+  const w = await loadWorker();
+  const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--hd" aria-label="Video quality: HD">HD</span></body></html>';
+  mockStreamFetch({ page });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
+  assert.equal(body.streams[2].title, 'OnlyFlix nontongo . 720p . HD');
+});
+
+test('stream falls back to 1080p HD when the playlist probe fails', async () => {
+  const w = await loadWorker();
+  mockStreamFetch({ playlistFails: true });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
+  assert.equal(body.streams.length, 4);
+  assert.equal(body.streams[0].title, 'OnlyFlix vpn84 . 1080p . HD');
+});
+
+test('stream probes only the HLS server playlist', async () => {
+  const w = await loadWorker();
+  const urls = mockStreamFetch();
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
+  assert.equal(urls.length, 2);
+  assert.equal(urls[1], 'https://v.vpn84.xyz/tt1234567/index.m3u8');
 });
 
 test('stream returns no streams when detail page has no IMDb id', async () => {
