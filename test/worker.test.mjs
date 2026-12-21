@@ -258,7 +258,7 @@ test('manifest exposes a request-derived logo URL and version 1.0.2', async () =
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.2');
+  assert.equal(manifest.version, '1.0.3');
   assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png');
 });
 

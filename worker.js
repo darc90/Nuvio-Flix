@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.2',
+  version: '1.0.3',
   name: 'Nuvio Flix',
   description: 'Custom Stremio addon for OnlyFlix catalog and streams',
   resources: ['catalog', 'stream'],
