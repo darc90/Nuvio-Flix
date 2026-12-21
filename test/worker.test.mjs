@@ -137,8 +137,9 @@ test('stream probes only the HLS server playlist', async () => {
   const w = await loadWorker();
   const urls = mockStreamFetch();
   await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
-  assert.equal(urls.length, 2);
+  assert.equal(urls.length, 3);
   assert.equal(urls[1], 'https://v.vpn84.xyz/tt1234567/index.m3u8');
+  assert.equal(urls[2], 'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/stream/movie/tt1234567.json');
 });
 
 test('stream returns no streams when detail page has no IMDb id', async () => {
@@ -368,4 +369,67 @@ test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slu
   assert.equal(urls[1].includes('search=From'), true);
   assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
+});
+
+const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9';
+const HDHUB_MOVIE_URL = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}/stream/movie/tt1234567.json`;
+const HDHUB_MOVIE = { streams: [
+  { name: '🌟 Donation needed.', url: 'https://hdhub.thevolecitor.qzz.io/donation.html' },
+  { name: '💬 Join the Discord server', url: 'https://discord.gg/wYdkgKuNGV' },
+  { name: '❌ No streams found', url: 'https://discord.gg/wYdkgKuNGV' },
+  { name: '4KHDHub 4K', url: 'https://r2.example/Dune.2160p.mkv', behaviorHints: { notWebReady: true, videoSize: 64890000000 } },
+  { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/693134/1080p.m3u8' },
+  { name: 'HdHub 720p', url: 'https://hubcloud.mov/drive/abc' },
+  { name: 'Pixeldrain HD', url: 'https://pixeldrain.dev/api/file/3TmnUQou?download', behaviorHints: { notWebReady: true } },
+  { name: 'HdHub 1080p', url: 'http://hdhub.thevolecitor.qzz.io/resolve/cj/tmdb/693134/1080p.m3u8' }
+] };
+function hdHubJson(body) {
+  return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+}
+function mockMovieWithHdHub(hdHubHandler) {
+  return mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return hdHubJson(CINEMETA_MOVIE);
+    if (url.includes('/wp-json/wp/v2/posts?')) return hdHubJson([POST]);
+    if (url.includes('index.m3u8')) return new Response(PLAYLIST, { headers: { 'content-type': 'application/x-mpegURL' } });
+    if (url === HDHUB_MOVIE_URL) return hdHubHandler(url);
+    return new Response(STREAM_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+}
+
+test('stream appends filtered HDHub movie streams with HDHub label', async () => {
+  const w = await loadWorker();
+  const urls = mockMovieWithHdHub(() => hdHubJson(HDHUB_MOVIE));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'));
+  assert.equal(res.status, 200);
+  assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
+  const body = await res.json();
+  assert.equal(body.streams.length, 7);
+  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'HDHub', 'HDHub', 'HDHub']);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.title), [
+    'VPN84 . 1080p . HD', 'CDNM.INK . 1080p . HD', 'NONTONGO . 1080p . HD', 'VIDFAST . 1080p . HD'
+  ]);
+  assert.deepEqual(body.streams.slice(4).map((s) => s.title), [
+    '4KHDHub . 2160p . 4K', 'HdHub . 1080p . HD', 'Pixeldrain . 1080p . HD'
+  ]);
+  for (const stream of body.streams.slice(4)) assert.equal(stream.description, stream.title);
+  assert.deepEqual(body.streams[4].behaviorHints, { notWebReady: true, videoSize: 64890000000 });
+  assert.deepEqual(body.streams[5].behaviorHints, { notWebReady: false });
+  assert.equal(body.streams[6].behaviorHints.notWebReady, true);
+});
+
+test('stream keeps OnlyFlix streams when HDHub fetch fails', async () => {
+  const w = await loadWorker();
+  const urls = mockMovieWithHdHub(() => { throw new Error('hdhub offline'); });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
+  assert.equal(body.streams.length, 4);
+  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+});
+
+test('stream keeps OnlyFlix streams when HDHub returns malformed JSON', async () => {
+  const w = await loadWorker();
+  const urls = mockMovieWithHdHub(() => new Response('<html>down</html>', { headers: { 'content-type': 'text/html' } }));
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
+  assert.equal(body.streams.length, 4);
 });

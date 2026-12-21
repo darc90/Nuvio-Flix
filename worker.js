@@ -26,6 +26,8 @@ const MANIFEST = {
 
 const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9';
+const HDHUB_BASE = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}`;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -196,6 +198,80 @@ async function resolveSlug(id, type) {
   return match?.slug || null;
 }
 
+function cleanHdHubText(text) {
+  return String(text || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hdHubResolution(text) {
+  const value = cleanHdHubText(text);
+  if (/\b4K\b/i.test(value)) return '2160p';
+  const match = value.match(/\b(2160|1080|720|480)p\b/i);
+  return match ? `${match[1]}p` : '1080p';
+}
+
+function hdHubQuality(text) {
+  const match = cleanHdHubText(text).match(/\b(4K|HD|SD|CAM)\b/i);
+  return match ? match[1].toUpperCase() : 'HD';
+}
+
+function hdHubSource(name, url) {
+  const source = cleanHdHubText(name)
+    .replace(/\b(4K|2160p|1080p|720p|480p|HD|SD|CAM)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (source) return source;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return 'HDHUB';
+  }
+}
+
+function isPlayableHdHubUrl(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return false;
+  const full = `${parsed.hostname}${parsed.pathname}${parsed.search}`;
+  if (/hubcloud\.mov|drive\.google|docs\.google|discord\.gg|donation\.html/i.test(full)) return false;
+  return /\.m3u8(?:$|\?)/i.test(full)
+    || /pixeldrain\.dev\/api\/file/i.test(full)
+    || /\.(mp4|mkv|webm|mov|avi|ts)(?:$|\?)/i.test(full);
+}
+
+function toHdHubStream(entry) {
+  const url = String(entry?.url || '');
+  if (!isPlayableHdHubUrl(url)) return null;
+  const nameText = cleanHdHubText(entry.name);
+  const label = `${hdHubSource(nameText, url)} . ${hdHubResolution(`${nameText} ${url}`)} . ${hdHubQuality(nameText)}`;
+  const behaviorHints = entry.behaviorHints && typeof entry.behaviorHints === 'object'
+    ? entry.behaviorHints
+    : { notWebReady: false };
+  return { name: 'HDHub', title: label, description: label, url, behaviorHints };
+}
+
+async function fetchHdHubStreams(id, type) {
+  try {
+    const response = await fetch(`${HDHUB_BASE}/stream/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA } });
+    const payload = await response.json();
+    const entries = Array.isArray(payload?.streams) ? payload.streams : [];
+    const seen = new Set();
+    return entries.map(toHdHubStream).filter((stream) => {
+      if (!stream || seen.has(stream.url)) return false;
+      seen.add(stream.url);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
 async function handleStream(id, type) {
   if (!id) return { streams: [] };
   const slug = await resolveSlug(id, type);
@@ -226,17 +302,18 @@ async function handleStream(id, type) {
     { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
   ];
 
+const onlyFlixStreams = servers.map((server) => {
+    const label = `${server.host.toUpperCase()} . ${server.resolution} . ${quality}`;
+    return {
+      name: 'OnlyFlix',
+      title: label,
+      description: label,
+      url: server.url,
+      behaviorHints: { notWebReady: server.notWebReady }
+    };
+  });
   return {
-    streams: servers.map((server) => {
-      const label = `${server.host.toUpperCase()} . ${server.resolution} . ${quality}`;
-      return {
-        name: 'OnlyFlix',
-        title: label,
-        description: label,
-        url: server.url,
-        behaviorHints: { notWebReady: server.notWebReady }
-      };
-    })
+    streams: [...onlyFlixStreams, ...await fetchHdHubStreams(tt, type)]
   };
 }
 export default {
