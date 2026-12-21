@@ -28,10 +28,10 @@ Addon Stremio Nuvio Flix tidak bisa di-deploy ke Render karena Render sekarang m
 ## Decisions (builder calls)
 - Satu file `worker.js` di repo yang sama; `index.js` lama dibiarkan sebagai referensi, bukan dipakai di Workers.
 - Manifest mendeklarasikan katalog `movie` dan `series`, resources `catalog` + `stream`, tanpa `idPrefixes`.
-- Handler katalog: `id` `nuvio-movies` / `nuvio-series` / kosong → post terbaru; selain itu → parameter `search` pada WP REST API.
-- Metas memakai slug sebagai `id`, judul dari `title.rendered`, tahun dari `date`, poster dari `_embed` bila tersedia.
+- Handler katalog: `id` `nuvio-movies` / `nuvio-series` / kosong → post terbaru; selain itu → parameter `search` pada WP REST API. pencarian Stremio `/catalog/{type}/{id}/search={query}.json` juga diterima, dan manifest mendeklarasikan `extra: [{ name: 'search', isRequired: false }]`.
+- Metas memakai field Meta Preview Stremio: `id` = slug, `name` dari `title.rendered`, `releaseInfo` dari `date`, `poster` dari `_embed` bila tersedia (null bila sumber tidak menyediakan gambar).
 - Handler stream: regex `/tt\d{7,8}/` pada HTML, empat URL server identik dengan `index.js`, `notWebReady: true` untuk embed selain HLS langsung.
-- Deploy manual lewat UI Cloudflare: Workers & Pages → Create Worker → tempel isi `worker.js` → Deploy. Tanpa Wrangler/token.
+- Deploy via Wrangler CLI (`npx wrangler deploy`) setelah editor quick-edit Cloudflare tidak bisa menerima paste kode; akun Workers gratis sudah login via browser OAuth. Tanpa kartu kredit.
 
 ## Left to builder
 - Tulis `worker.js`, commit dan push ke `darc90/Nuvio-Flix`.

@@ -15,7 +15,7 @@
 - Workers Free: 100.000 request/hari, 10 ms CPU per invocation, tanpa kartu kredit.
 - Endpoint: `/manifest.json`, `/catalog/{type}/{id}.json`, `/stream/{type}/{id}.json`.
 - Manifest: `id: "org.nuvioflix"`, resources `["catalog","stream"]`, types `["movie","series"]`, **tanpa** `idPrefixes`.
-- Katalog id `nuvio-movies`, `nuvio-series`, atau kosong → post terbaru; id lain → query `search`.
+- Katalog id `nuvio-movies`, `nuvio-series`, atau kosong → post terbaru; id lain → query `search`. Route `/catalog/{type}/{id}/search={query}.json` dan `extra: [{ name: 'search', isRequired: false }]` di manifest.
 - Stream: regex `/tt\d{7,8}/`, empat URL server persis seperti `index.js`, `notWebReady: true` untuk embed.
 - Semua respons JSON harus punya `Access-Control-Allow-Origin: *`.
 - Tidak boleh memakai proxy PC lokal, Render, atau platform berbayar.
@@ -60,7 +60,7 @@ Expected: PASS untuk tes manifest/CORS.
 
 - [ ] **Step 5: Tambah tes gagal untuk katalog**
 
-Assert: id `nuvio-movies` → fetch URL tanpa parameter `search`; id `"dune part two"` → URL mengandung `search=dune%20part%20two`; post mock dengan `slug`, `title.rendered`, `date`, `_embedded["wp:featuredmedia"][0].source_url` → meta dengan `id === slug`, `type === "movie"`, `title`, `year` 4 digit, `poster`; mock `{ error: "..." }` → `metas: []`.
+Assert: id `nuvio-movies` → fetch URL tanpa parameter `search`; id `"dune part two"` → URL mengandung `search=dune%20part%20two`; post mock dengan `slug`, `title.rendered`, `date`, `_embedded["wp:featuredmedia"][0].source_url` → meta dengan `id === slug`, `type === "movie"`, `name`, `releaseInfo` 4 digit, `poster`; mock `{ error: "..." }` → `metas: []`.
 
 - [ ] **Step 6: Implementasi handler katalog di `worker.js`**
 

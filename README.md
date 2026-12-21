@@ -1,17 +1,17 @@
 # Nuvio Flix Stremio Addon
 
-Custom Stremio addon built with `stremio-addon-sdk`.
+Addon Stremio kustom untuk katalog dan streaming dari `onlyflix.to`, berjalan di Cloudflare Workers (gratis, tanpa kartu kredit).
 
-## Deployment on Render
-1. Push this folder to a GitHub repository.
-2. Create a new **Web Service** on Render and connect your repository.
-3. Build Command: `npm install`
-4. Start Command: `npm start`
-## Install di Stremio (Cloudflare Workers)
+## Install di Stremio
 
-Addon aktif di: https://nuvio-flix.bayu-projects.workers.dev/manifest.json
+URL manifest: https://nuvio-flix.bayu-projects.workers.dev/manifest.json
 
 Di Stremio: **Add-ons** → **Install from URL** → tempel URL manifest di atas → **Install**.
-Katalog: Nuvio Movies / Nuvio Series. Setiap judul memuat 4 server stream.
 
-Deploy ulang: `npx wrangler deploy` dari root repo (login Cloudflare sudah tersimpan). Gratis, tanpa kartu kredit.
+Katalog **Nuvio Movies** / **Nuvio Series** menampilkan post terbaru; kolom pencarian katalog juga tersedia. Setiap judul memuat empat server stream (vpn84, cdnm.ink, nontongo, vidfast).
+
+## Deploy ulang
+
+Dari root repo: `npx wrangler deploy` (login Cloudflare tersimpan). Konfigurasi ada di `wrangler.toml`, kode Worker di `worker.js`, tes lokal dengan `node --test`.
+
+Implementasi Node lama (`index.js`, `stremio-addon-sdk`) tetap disimpan sebagai referensi dan tidak dipakai di Workers.

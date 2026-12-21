@@ -51,9 +51,8 @@ test('catalog uses recent posts for built-in catalog id', async () => {
   assert.equal(body.metas.length, 1);
   assert.equal(body.metas[0].id, 'dune-part-three');
   assert.equal(body.metas[0].type, 'movie');
-  assert.equal(body.metas[0].title, 'Dune: Part Three');
-  assert.equal(body.metas[0].year, '2026');
   assert.equal(body.metas[0].poster, 'https://onlyflix.to/poster.jpg');
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
 });
 
 test('catalog encodes search query', async () => {
@@ -85,6 +84,7 @@ test('stream builds four servers from IMDb id', async () => {
   ]);
   assert.equal(body.streams[0].behaviorHints.notWebReady, false);
   assert.equal(body.streams[1].behaviorHints.notWebReady, true);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
 });
 
 test('stream returns no streams when detail page has no IMDb id', async () => {
@@ -99,6 +99,7 @@ test('unknown route returns 404 JSON', async () => {
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/nope'));
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: 'Not found' });
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
 });
 
 test('OPTIONS preflight returns 204 with CORS headers', async () => {
@@ -107,4 +108,50 @@ test('OPTIONS preflight returns 204 with CORS headers', async () => {
   assert.equal(res.status, 204);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   assert.equal(res.headers.get('access-control-allow-methods'), 'GET, OPTIONS');
+});
+
+test('catalog meta uses Stremio name and releaseInfo fields', async () => {
+  const w = await loadWorker();
+  mockFetch(() => new Response(JSON.stringify([POST]), { headers: { 'content-type': 'application/json' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  const meta = (await res.json()).metas[0];
+  assert.equal(meta.name, 'Dune: Part Three');
+  assert.equal(meta.releaseInfo, '2026');
+});
+
+test('manifest catalogs declare search as an extra', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
+  const manifest = await res.json();
+  assert.deepEqual(manifest.catalogs[0].extra, [{ name: 'search', isRequired: false }]);
+  assert.deepEqual(manifest.catalogs[1].extra, [{ name: 'search', isRequired: false }]);
+});
+
+test('catalog handles Stremio search extra segment', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies/search=dune%20part%20two.json'));
+  assert.equal(urls[0].includes('search=dune%20part%20two'), true);
+});
+
+test('catalog returns empty metas when fetch rejects', async () => {
+  const w = await loadWorker();
+  mockFetch(() => { throw new Error('offline'); });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  assert.deepEqual(await res.json(), { metas: [] });
+});
+
+test('malformed percent escape returns 404 JSON instead of throwing', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/%ZZ.json'));
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { error: 'Not found' });
+});
+
+test('stream rejects encoded path traversal slug with 404 and no fetch', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('<html></html>', { headers: { 'content-type': 'text/html' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/..%2Fadmin.json'));
+  assert.equal(res.status, 404);
+  assert.deepEqual(urls, []);
 });

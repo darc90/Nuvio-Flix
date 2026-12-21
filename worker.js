@@ -12,8 +12,8 @@ const MANIFEST = {
   resources: ['catalog', 'stream'],
   types: ['movie', 'series'],
   catalogs: [
-    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies' },
-    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series' }
+    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies', extra: [{ name: 'search', isRequired: false }] },
+    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series', extra: [{ name: 'search', isRequired: false }] }
   ]
 };
 
@@ -27,8 +27,16 @@ function json(data, status = 200) {
   });
 }
 
-async function handleCatalog(type, id) {
-  const search = BUILTIN_CATALOGS.includes(id || '') ? '' : `search=${encodeURIComponent(id || '')}&`;
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+async function handleCatalog(type, term) {
+  const search = term ? `search=${encodeURIComponent(term)}&` : '';
   const url = `https://onlyflix.to/wp-json/wp/v2/posts?${search}per_page=20&_embed=true`;
 
   let posts;
@@ -43,8 +51,8 @@ async function handleCatalog(type, id) {
   const metas = posts.map((post) => ({
     id: post.slug,
     type,
-    title: (post.title?.rendered || '').replace(/<[^>]*>/g, ''),
-    year: post.date?.slice(0, 4),
+    name: (post.title?.rendered || '').replace(/<[^>]*>/g, ''),
+    releaseInfo: post.date?.slice(0, 4),
     poster: post._embedded?.['wp:featuredmedia']?.[0]?.source_url || null
   }));
   return { metas };
@@ -79,16 +87,31 @@ export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
-    const url = new URL(request.url);
-    const path = decodeURIComponent(url.pathname);
+    const rawPath = new URL(request.url).pathname;
 
-    if (path === '/manifest.json') return json(MANIFEST);
+    if (rawPath === '/manifest.json') return json(MANIFEST);
 
-    const catalogMatch = path.match(/^\/catalog\/([^/]+)\/(.+)\.json$/);
-    if (catalogMatch) return json(await handleCatalog(catalogMatch[1], catalogMatch[2]));
+    const catalogMatch = rawPath.match(/^\/catalog\/([^/]+)\/([^/]+?)(?:\/(search=[^/]+))?\.json$/);
+    if (catalogMatch) {
+      const type = safeDecode(catalogMatch[1]);
+      const id = safeDecode(catalogMatch[2]);
+      const extra = catalogMatch[3] === undefined ? undefined : safeDecode(catalogMatch[3]);
+      if (type === null || id === null || extra === null) return json({ error: 'Not found' }, 404);
 
-    const streamMatch = path.match(/^\/stream\/([^/]+)\/(.+)\.json$/);
-    if (streamMatch) return json(await handleStream(streamMatch[2]));
+      let term = BUILTIN_CATALOGS.includes(id) ? '' : id;
+      if (extra !== undefined) {
+        if (!extra.startsWith('search=')) return json({ error: 'Not found' }, 404);
+        term = extra.slice('search='.length);
+      }
+      return json(await handleCatalog(type, term));
+    }
+
+    const streamMatch = rawPath.match(/^\/stream\/([^/]+)\/([^/]+)\.json$/);
+    if (streamMatch) {
+      const id = safeDecode(streamMatch[2]);
+      if (id === null || !/^[a-z0-9-]+$/.test(id)) return json({ error: 'Not found' }, 404);
+      return json(await handleStream(id));
+    }
 
     return json({ error: 'Not found' }, 404);
   }

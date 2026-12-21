@@ -1,0 +1,7 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-21-cloudflare-workers-addon.md
+
+Pre-flight: Task 2 consumes worker.js from Task 1 — default export { fetch(request) } matches; no conflict.
+Task 1: complete (commits 40a4660..1b7e4f3, tests: node --test test/worker.test.mjs → 8/8 pass)
+Task 2: Ruling: Cloudflare quick-edit uses a custom Monaco edit context; browser fill, clipboard write and synthetic paste could not inject code — deploy the same Worker via Wrangler CLI with browser OAuth instead — cost: adds wrangler.toml and one CLI login step; still free and card-free.
+Task 2: complete (commits 1b7e4f3..9527ada, tests: browser verified manifest/catalog/stream at https://nuvio-flix.bayu-projects.workers.dev with real OnlyFlix data)
+Review fixes: meta fields kini name/releaseInfo sesuai Meta Preview Stremio, manifest/route mendukung /search=, decode path aman (404), slug stream divalidasi; 14/14 tes lolos. Ruling: fallback poster dari halaman detail tidak diterapkan karena WP REST API tidak punya sumber poster dan 20 fetch tambahan per katalog tidak sepadan.
