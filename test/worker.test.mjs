@@ -82,6 +82,15 @@ function mockStreamFetch({ page = STREAM_PAGE, playlist = PLAYLIST, playlistFail
   });
 }
 
+
+test('stream maps CAM quality badge to HD', async () => {
+  const w = await loadWorker();
+  const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--cam" aria-label="Video quality: CAM">CAM</span></body></html>';
+  mockStreamFetch({ page });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
+  for (const s of body.streams.filter((x) => x.name === 'OnlyFlix')) assert.equal(s.title.endsWith('. HD'), true);
+});
+
 test('stream builds four labeled servers from IMDb id', async () => {
   const w = await loadWorker();
   const urls = mockStreamFetch();
@@ -254,15 +263,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.13');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.13');
+  assert.equal(manifest.version, '1.0.15');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.15');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.13');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.15');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
