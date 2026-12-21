@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.4',
+  version: '1.0.5',
   name: 'Nuvio Flix',
   description: 'Custom Stremio addon for OnlyFlix catalog and streams',
   resources: ['catalog', 'stream'],
@@ -49,7 +49,8 @@ function safeDecode(value) {
 async function handleCatalog(type, term, skip) {
   const search = term ? `search=${encodeURIComponent(term)}&` : '';
   const offset = skip ? `offset=${skip}&` : '';
-  const url = `https://onlyflix.to/wp-json/wp/v2/posts?${search}${offset}per_page=100&_fields=slug,title,date,featured_media`;
+  const endpoint = type === 'series' ? 'tvshows' : 'posts';
+  const url = `https://onlyflix.to/wp-json/wp/v2/${endpoint}?${search}${offset}per_page=100&_fields=slug,title,date,featured_media`;
 
   let posts;
   try {
@@ -93,8 +94,62 @@ async function detectPlaylistResolution(tt) {
   }
 }
 
-async function handleStream(id) {
+function playerHostLabel(url) {
+  try {
+    const parts = new URL(url).hostname.split('.');
+    const prefixes = new Set(['www', 'player', 'v', 'share', 'sv2', 'sv', 'embed', 'watch']);
+    while (parts.length > 1 && prefixes.has(parts[0])) parts.shift();
+    return parts[0].toUpperCase();
+  } catch {
+    return 'ONLYFLIX';
+  }
+}
+
+function parsePlayerQuality(raw) {
+  const text = String(raw || '');
+  const resolution = normalizeResolution(text.match(/\b(\d{3,4})p\b/i)?.[1]);
+  const quality = (text.match(/\b(4K|HD|SD|CAM)\b/i)?.[1] || 'HD').toUpperCase();
+  return { resolution: resolution || '1080p', quality };
+}
+
+async function handleSeriesStream(id) {
+  let page;
+  try {
+    const response = await fetch(`https://onlyflix.to/series/${id}/`, { headers: { 'User-Agent': BROWSER_UA } });
+    page = await response.text();
+  } catch {
+    return { streams: [] };
+  }
+
+  const postId = page.match(/data-player-post-id="(\d+)"/)?.[1];
+  if (!postId) return { streams: [] };
+  const contentType = page.match(/data-player-content-type="([^"]+)"/)?.[1] || 'episode';
+
+  let payload;
+  try {
+    const response = await fetch(`https://onlyflix.to/ofx-players/${postId}?type=${encodeURIComponent(contentType)}`, { headers: { 'User-Agent': BROWSER_UA } });
+    payload = await response.json();
+  } catch {
+    return { streams: [] };
+  }
+  const players = Array.isArray(payload?.data?.players) ? payload.data.players : [];
+  return {
+    streams: players.map((player) => {
+      const label = `${playerHostLabel(player.url)} . ${parsePlayerQuality(player.quality).resolution} . ${parsePlayerQuality(player.quality).quality}`;
+      return {
+        name: 'OnlyFlix',
+        title: label,
+        description: label,
+        url: player.url,
+        behaviorHints: { notWebReady: true }
+      };
+    })
+  };
+}
+
+async function handleStream(id, type) {
   if (!id) return { streams: [] };
+  if (type === 'series') return handleSeriesStream(id);
 
   let page;
   try {
@@ -162,9 +217,10 @@ export default {
 
     const streamMatch = rawPath.match(/^\/stream\/([^/]+)\/([^/]+)\.json$/);
     if (streamMatch) {
+      const type = safeDecode(streamMatch[1]);
       const id = safeDecode(streamMatch[2]);
-      if (id === null || !/^[a-z0-9-]+$/.test(id)) return json({ error: 'Not found' }, 404);
-      return json(await handleStream(id));
+      if (type === null || id === null || !/^[a-z0-9-]+$/.test(id)) return json({ error: 'Not found' }, 404);
+      return json(await handleStream(id, type));
     }
 
     return json({ error: 'Not found' }, 404);

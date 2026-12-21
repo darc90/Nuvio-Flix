@@ -258,15 +258,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.4');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.4');
+  assert.equal(manifest.version, '1.0.5');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.5');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.4');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.5');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -280,4 +280,48 @@ test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () 
   assert.equal(bytes.length, expected.length);
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(bytes.equals(expected), true);
+});
+
+const SERIES_PAGE = '<html><body data-player-post-id="1546093" data-player-content-type="episode">From</body></html>';
+const SERIES_PLAYERS = { success: true, data: { players: [
+  { number: 1, url: 'https://player.vpn84.xyz/embed/tt9813792/s04e10', quality: 'HD 1080p', name: 'Сineby' },
+  { number: 2, url: 'https://balance.medmedia03.wiki/embed/tv/124364/4/10', quality: 'HD 1080p', name: 'Balance' },
+  { number: 3, url: 'https://vidfast.vc/tv/tt9813792/4/10', quality: 'HD 1080p', name: 'vidfast.vc' }
+] } };
+
+test('series catalog reads the tvshows REST endpoint', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response(JSON.stringify([{ slug: 'from-qzknu', title: { rendered: 'From' }, date: '2022-01-01T00:00:00' }]), { headers: { 'content-type': 'application/json' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/series/nuvio-series.json'));
+  const body = await res.json();
+  assert.equal(urls[0].includes('/wp/v2/tvshows?'), true);
+  assert.equal(urls[0].includes('per_page=100'), true);
+  assert.equal(body.metas[0].id, 'from-qzknu');
+  assert.equal(body.metas[0].type, 'series');
+});
+
+test('series stream uses OnlyFlix native players', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch((url) => url.includes('ofx-players')
+    ? new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } })
+    : new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/from-qzknu.json'));
+  const body = await res.json();
+  assert.deepEqual(urls, [
+    'https://onlyflix.to/series/from-qzknu/',
+    'https://onlyflix.to/ofx-players/1546093?type=episode'
+  ]);
+  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
+  assert.deepEqual(body.streams.map((s) => s.url), SERIES_PLAYERS.data.players.map((p) => p.url));
+  assert.equal(body.streams[0].behaviorHints.notWebReady, true);
+});
+
+test('series stream returns no streams when player API fails', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => url.includes('ofx-players')
+    ? new Response('{"success":false}', { headers: { 'content-type': 'application/json' } })
+    : new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/from-qzknu.json'));
+  assert.deepEqual(await res.json(), { streams: [] });
 });
