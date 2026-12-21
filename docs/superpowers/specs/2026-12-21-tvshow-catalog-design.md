@@ -24,4 +24,5 @@ contain no IMDb id, so the four movie server URL patterns cannot be reused.
    empty streams when the player API fails.
 2. GREEN: endpoint selection by type, new series stream branch, host/quality
    parsing from player URLs and `quality` fields.
-3. Deploy, verify `from-qzknu` appears and has streams, merge to main.
+3. Search uses `orderby=relevance` and an exact-title boost so `from-qzknu` is first.
+4. Deploy, verify `from-qzknu` appears and has streams, merge to main.
