@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+let cached;
+async function loadWorker() {
+  if (!cached) {
+    const source = await readFile(new URL('../worker.js', import.meta.url), 'utf8');
+    const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+    cached = mod.default;
+  }
+  return cached;
+}
+
+const POST = {
+  slug: 'dune-part-three',
+  title: { rendered: 'Dune: Part Three' },
+  date: '2026-01-02T00:00:00',
+  _embedded: { 'wp:featuredmedia': [{ source_url: 'https://onlyflix.to/poster.jpg' }] }
+};
+
+function mockFetch(handler) {
+  const urls = [];
+  globalThis.fetch = async (url, init) => {
+    urls.push(String(url));
+    return handler(String(url), init);
+  };
+  return urls;
+}
+
+test('manifest endpoint returns Stremio manifest with CORS', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  const manifest = await res.json();
+  assert.equal(manifest.id, 'org.nuvioflix');
+  assert.deepEqual(manifest.resources, ['catalog', 'stream']);
+  assert.deepEqual(manifest.types, ['movie', 'series']);
+  assert.equal(manifest.idPrefixes, undefined);
+});
+
+test('catalog uses recent posts for built-in catalog id', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response(JSON.stringify([POST]), { headers: { 'content-type': 'application/json' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(urls[0].includes('search='), false);
+  assert.equal(urls[0].includes('per_page=20'), true);
+  assert.equal(body.metas.length, 1);
+  assert.equal(body.metas[0].id, 'dune-part-three');
+  assert.equal(body.metas[0].type, 'movie');
+  assert.equal(body.metas[0].title, 'Dune: Part Three');
+  assert.equal(body.metas[0].year, '2026');
+  assert.equal(body.metas[0].poster, 'https://onlyflix.to/poster.jpg');
+});
+
+test('catalog encodes search query', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('[]', { headers: { 'content-type': 'application/json' } }));
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/dune%20part%20two.json'));
+  assert.equal(urls[0].includes('search=dune%20part%20two'), true);
+});
+
+test('catalog returns empty metas when API sends an error object', async () => {
+  const w = await loadWorker();
+  mockFetch(() => new Response(JSON.stringify({ error: 'oops' }), { headers: { 'content-type': 'application/json' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/catalog/movie/nuvio-movies.json'));
+  assert.deepEqual(await res.json(), { metas: [] });
+});
+test('stream builds four servers from IMDb id', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch(() => new Response('<html><body>tt1234567</body></html>', { headers: { 'content-type': 'text/html' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'));
+  assert.equal(res.status, 200);
+  assert.equal(urls[0], 'https://onlyflix.to/dune-part-three/');
+  const body = await res.json();
+  assert.deepEqual(body.streams.map((s) => s.name), ['Server 1', 'Server 2', 'Server 3', 'Server 4']);
+  assert.deepEqual(body.streams.map((s) => s.url), [
+    'https://v.vpn84.xyz/tt1234567/index.m3u8',
+    'https://share.cdnm.ink/embed/imdb/tt1234567',
+    'https://sv2.nontongo.stream/soap/movie/tt1234567',
+    'https://vidfast.vc/movie/tt1234567'
+  ]);
+  assert.equal(body.streams[0].behaviorHints.notWebReady, false);
+  assert.equal(body.streams[1].behaviorHints.notWebReady, true);
+});
+
+test('stream returns no streams when detail page has no IMDb id', async () => {
+  const w = await loadWorker();
+  mockFetch(() => new Response('<html><body>no id here</body></html>', { headers: { 'content-type': 'text/html' } }));
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/unknown-slug.json'));
+  assert.deepEqual(await res.json(), { streams: [] });
+});
+
+test('unknown route returns 404 JSON', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/nope'));
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { error: 'Not found' });
+});
+
+test('OPTIONS preflight returns 204 with CORS headers', async () => {
+  const w = await loadWorker();
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json', { method: 'OPTIONS' }));
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('access-control-allow-methods'), 'GET, OPTIONS');
+});

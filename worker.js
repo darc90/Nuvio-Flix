@@ -1,0 +1,95 @@
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': '*'
+};
+
+const MANIFEST = {
+  id: 'org.nuvioflix',
+  version: '1.0.0',
+  name: 'Nuvio Flix',
+  description: 'Custom Stremio addon for OnlyFlix catalog and streams',
+  resources: ['catalog', 'stream'],
+  types: ['movie', 'series'],
+  catalogs: [
+    { type: 'movie', id: 'nuvio-movies', name: 'Nuvio Movies' },
+    { type: 'series', id: 'nuvio-series', name: 'Nuvio Series' }
+  ]
+};
+
+const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', ...CORS }
+  });
+}
+
+async function handleCatalog(type, id) {
+  const search = BUILTIN_CATALOGS.includes(id || '') ? '' : `search=${encodeURIComponent(id || '')}&`;
+  const url = `https://onlyflix.to/wp-json/wp/v2/posts?${search}per_page=20&_embed=true`;
+
+  let posts;
+  try {
+    const response = await fetch(url, { headers: { 'User-Agent': BROWSER_UA } });
+    posts = await response.json();
+  } catch {
+    return { metas: [] };
+  }
+  if (!Array.isArray(posts)) return { metas: [] };
+
+  const metas = posts.map((post) => ({
+    id: post.slug,
+    type,
+    title: (post.title?.rendered || '').replace(/<[^>]*>/g, ''),
+    year: post.date?.slice(0, 4),
+    poster: post._embedded?.['wp:featuredmedia']?.[0]?.source_url || null
+  }));
+  return { metas };
+}
+
+async function handleStream(id) {
+  if (!id) return { streams: [] };
+
+  let page;
+  try {
+    const response = await fetch(`https://onlyflix.to/${id}/`, { headers: { 'User-Agent': BROWSER_UA } });
+    page = await response.text();
+  } catch {
+    return { streams: [] };
+  }
+
+  const match = page.match(/tt\d{7,8}/);
+  if (!match) return { streams: [] };
+  const tt = match[0];
+
+  return {
+    streams: [
+      { name: 'Server 1', title: 'Direct HLS', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, behaviorHints: { notWebReady: false } },
+      { name: 'Server 2', title: 'CDN M', url: `https://share.cdnm.ink/embed/imdb/${tt}`, behaviorHints: { notWebReady: true } },
+      { name: 'Server 3', title: 'Non‑Tongo', url: `https://sv2.nontongo.stream/soap/movie/${tt}`, behaviorHints: { notWebReady: true } },
+      { name: 'Server 4', title: 'VidFast', url: `https://vidfast.vc/movie/${tt}`, behaviorHints: { notWebReady: true } }
+    ]
+  };
+}
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+
+    if (path === '/manifest.json') return json(MANIFEST);
+
+    const catalogMatch = path.match(/^\/catalog\/([^/]+)\/(.+)\.json$/);
+    if (catalogMatch) return json(await handleCatalog(catalogMatch[1], catalogMatch[2]));
+
+    const streamMatch = path.match(/^\/stream\/([^/]+)\/(.+)\.json$/);
+    if (streamMatch) return json(await handleStream(streamMatch[2]));
+
+    return json({ error: 'Not found' }, 404);
+  }
+};
