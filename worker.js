@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.9',
+  version: '1.0.10',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -288,16 +288,16 @@ if (!id) return { streams: [] };
   }
   if (!slug) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
 
-  let page;
+let page;
   try {
     const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
     page = await response.text();
   } catch {
-    return { streams: [] };
+    return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
   }
 
   const match = page.match(/tt\d{7,8}/);
-  if (!match) return { streams: [] };
+  if (!match) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
   const tt = match[0];
 
   const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);

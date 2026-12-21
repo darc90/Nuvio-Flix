@@ -253,15 +253,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.9');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.9');
+  assert.equal(manifest.version, '1.0.10');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.10');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.9');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.10');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -509,4 +509,16 @@ test('series stream still returns HDHub streams when OnlyFlix has no match', asy
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792.json'))).json();
   assert.equal(urls.includes(hdHubSeriesUrl('tt9813792')), true);
   assert.deepEqual(body.streams.map((s) => s.name), ['HDHub', 'HDHub']);
+});
+test('stream still returns HDHub streams when OnlyFlix detail page has no IMDb id', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return hdHubJson(CINEMETA_MOVIE);
+    if (url.includes('/wp-json/wp/v2/posts?')) return hdHubJson([POST]);
+    if (url === HDHUB_MOVIE_URL) return hdHubJson(HDHUB_MOVIE);
+    return new Response('<html>no id here</html>', { headers: { 'content-type': 'text/html' } });
+  });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.includes(HDHUB_MOVIE_URL), true);
+  assert.deepEqual(body.streams.map((s) => s.name), ['HDHub', 'HDHub', 'HDHub']);
 });
