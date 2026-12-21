@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.12',
+  version: '1.0.13',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -26,7 +26,7 @@ const MANIFEST = {
 
 const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjIxNDc0ODM2NDgsInNvcnQiOiJkZXNjIn0=';
+const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=';
 const HDHUB_BASE = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}`;
 const HDHUB_SETTINGS = JSON.parse(atob(HDHUB_CONFIG));
 const HDHUB_QUALITIES = new Set(String(HDHUB_SETTINGS.qualities || '').split(',').map((q) => q.trim()).filter(Boolean));
