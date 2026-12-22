@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.18',
+  version: '1.0.20',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -146,7 +146,72 @@ function parsePlayerQuality(raw) {
   return { resolution: resolution || '1080p', quality };
 }
 
-async function handleSeriesStream(id) {
+function selectSeriesPostId(page, season, episode) {
+  const match = page.match(/const allSeasonsData\s*=\s*(\{[\s\S]*?\});/);
+  if (match) {
+    try {
+      const data = JSON.parse(match[1]);
+      if (season != null || episode != null) {
+        return data[String(season)]?.[String(episode)]?.id
+          ? String(data[String(season)][String(episode)].id)
+          : null;
+      }
+      const seasons = Object.keys(data).sort((a, b) => Number(a) - Number(b));
+      for (const s of seasons) {
+        const episodes = Object.keys(data[s]).sort((a, b) => Number(a) - Number(b));
+        for (const e of episodes) {
+          if (data[s][e]?.id) return String(data[s][e].id);
+        }
+      }
+      return null;
+    } catch {
+      // fall back to the page's default player post id
+    }
+  }
+  return page.match(/data-player-post-id="(\d+)"/)?.[1] || null;
+}
+
+async function resolveSeriesPlayer(player) {
+  const url = String(player?.url || '');
+  const vpn84 = url.match(/player\.vpn84\.xyz\/embed\/(tt\d+)\/s(\d{2})e(\d{2})/i);
+  if (vpn84) {
+    const [, tt, s, e] = vpn84;
+    try {
+      const res = await fetch('https://player.vpn84.xyz/r2/api/resolve', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'origin': 'https://player.vpn84.xyz',
+          'referer': 'https://player.vpn84.xyz/',
+          'User-Agent': BROWSER_UA
+        },
+        body: JSON.stringify({ type: 'r2', id: `${tt}/s${s.toLowerCase()}e${e}`, season: Number(s), episode: Number(e), index: 0 }),
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.ok || data.format !== 'hls' || !/^https:\/\//.test(data.url || '')) return null;
+      const check = await fetch(data.url, {
+        headers: { 'User-Agent': BROWSER_UA, referer: 'https://player.vpn84.xyz/' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!check.ok || !(await check.text()).startsWith('#EXTM3U')) return null;
+      return { url: data.url, notWebReady: false };
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    if (String(res.headers.get('content-type') || '').toLowerCase().includes('text/html')) return null;
+    return { url, notWebReady: true };
+  } catch {
+    return null;
+  }
+}
+
+async function handleSeriesStream(id, season, episode) {
   let page;
   try {
     const response = await fetch(`https://onlyflix.to/series/${id}/`, { headers: { 'User-Agent': BROWSER_UA } });
@@ -155,7 +220,7 @@ async function handleSeriesStream(id) {
     return { streams: [] };
   }
 
-  const postId = page.match(/data-player-post-id="(\d+)"/)?.[1];
+  const postId = selectSeriesPostId(page, season, episode);
   if (!postId) return { streams: [] };
   const contentType = page.match(/data-player-content-type="([^"]+)"/)?.[1] || 'episode';
 
@@ -167,15 +232,17 @@ async function handleSeriesStream(id) {
     return { streams: [] };
   }
   const players = Array.isArray(payload?.data?.players) ? payload.data.players : [];
+  const resolved = (await Promise.all(players.map(async (player) => ({ player, target: await resolveSeriesPlayer(player) }))))
+    .filter((entry) => entry.target);
   return {
-    streams: players.map((player) => {
+    streams: resolved.map(({ player, target }) => {
       const label = `${playerHostLabel(player.url)} . ${parsePlayerQuality(player.quality).resolution} . ${parsePlayerQuality(player.quality).quality}`;
       return {
         name: 'OnlyFlix',
         title: label,
         description: label,
-        url: player.url,
-        behaviorHints: { notWebReady: true }
+        url: target.url,
+        behaviorHints: { notWebReady: target.notWebReady }
       };
     })
   };
@@ -516,7 +583,7 @@ async function handleStream(id, type, origin) {
   const netprime = await buildNetprimeStreams(tmdbId, type, season, episode, origin);
 
   if (type === 'series') {
-    const onlyFlix = slug ? await handleSeriesStream(slug) : { streams: [] };
+    const onlyFlix = slug ? await handleSeriesStream(slug, season, episode) : { streams: [] };
     return { streams: [...onlyFlix.streams, ...netprime, ...await fetchHdHubStreams(id, type)] };
   }
   if (!slug) return { streams: [...netprime, ...await fetchHdHubStreams(imdbBase, type)] };
