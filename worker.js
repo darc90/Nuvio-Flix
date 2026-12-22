@@ -17,9 +17,9 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.15',
+  version: '1.0.16',
   name: 'Nuvio Flix',
-  description: 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio',
+  description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
   types: ['movie', 'series']
 };
@@ -31,6 +31,15 @@ const HDHUB_BASE = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}`;
 const HDHUB_SETTINGS = JSON.parse(atob(HDHUB_CONFIG));
 const HDHUB_QUALITIES = new Set(String(HDHUB_SETTINGS.qualities || '').split(',').map((q) => q.trim()).filter(Boolean));
 const HDHUB_MAX_SIZE = Number(HDHUB_SETTINGS.maxVideoSize) || 0;
+
+const NETPRIME_SERVERS = [
+  { name: 'VIDCORE', movie: 'https://vidcore.io/movie/', tv: 'https://vidcore.io/tv/', autoplay: true },
+  { name: 'VIDEASY', movie: 'https://www.vidy.st/movie/', tv: 'https://www.vidy.st/tv/' },
+  { name: 'PEACHIFY', movie: 'https://embedmaster.link/movie/', tv: 'https://embedmaster.link/tv/' },
+  { name: 'VIDGOD', movie: 'https://cinemaos.in/player/', tv: 'https://cinemaos.in/player/' },
+  { name: 'VIDSRC', movie: 'https://ythd.org/embed/movie/', tv: 'https://ythd.org/embed/tv/' },
+  { name: 'VIDIFY', movie: 'https://play.xpass.top/e/movie/', tv: 'https://play.xpass.top/e/tv/' }
+];
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -172,19 +181,24 @@ function normalizeTitle(text) {
   return decodeEntities(text).replace(/<[^>]*>/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-async function resolveSlug(id, type) {
-  if (!/^tt\d{7,8}$/.test(id)) return id;
+async function resolveIds(id, type) {
+  if (!/^tt\d{7,8}$/.test(id)) {
+    const tmdbId = /^\d+$/.test(String(id)) ? String(id) : null;
+    return { slug: id, tmdbId };
+  }
 
   let meta;
   try {
     const response = await fetch(`https://v3-cinemeta.strem.io/meta/${type}/${id}.json`, { headers: { 'User-Agent': BROWSER_UA } });
     meta = (await response.json()).meta;
   } catch {
-    return null;
+    return { slug: null, tmdbId: null };
   }
+  const rawTmdb = meta?.moviedb_id ?? meta?.tmdb_id ?? (meta?.id && /^\d+$/.test(String(meta.id)) ? meta.id : null);
+  const tmdbId = rawTmdb == null ? null : (String(rawTmdb).match(/^(\d+)$/)?.[1] || null);
   const title = decodeEntities(meta?.name || '').replace(/<[^>]*>/g, '').trim();
   const year = String(meta?.releaseInfo || '').match(/\d{4}/)?.[0];
-  if (!title || !year) return null;
+  if (!title || !year) return { slug: null, tmdbId };
 
   const endpoint = type === 'series' ? 'tvshows' : 'posts';
   let posts;
@@ -192,14 +206,14 @@ async function resolveSlug(id, type) {
     const response = await fetch(`https://onlyflix.to/wp-json/wp/v2/${endpoint}?search=${encodeURIComponent(title)}&orderby=relevance&per_page=100&_fields=slug,title,date`, { headers: { 'User-Agent': BROWSER_UA } });
     posts = await response.json();
   } catch {
-    return null;
+    return { slug: null, tmdbId };
   }
-  if (!Array.isArray(posts)) return null;
+  if (!Array.isArray(posts)) return { slug: null, tmdbId };
 
   const wanted = normalizeTitle(title);
   const match = posts.find((post) =>
     normalizeTitle(post.title?.rendered) === wanted && post.date?.slice(0, 4) === year);
-  return match?.slug || null;
+  return { slug: match?.slug || null, tmdbId };
 }
 
 function cleanHdHubText(text) {
@@ -287,26 +301,50 @@ function parseImdbId(id) {
   return { base: match[1], season: match[2] || null, episode: match[3] || null };
 }
 
+function buildNetprimeStreams(tmdbId, type, season, episode) {
+  if (!tmdbId) return [];
+  const isSeries = type === 'series';
+  return NETPRIME_SERVERS.map((server) => {
+    let url = isSeries
+      ? `${server.tv}${tmdbId}/${season || 1}/${episode || 1}`
+      : `${server.movie}${tmdbId}`;
+    if (server.autoplay) url += `${url.includes('?') ? '&' : '?'}autoplay=1`;
+    const label = `${server.name} . Embed`;
+    return {
+      name: 'NetPrime',
+      title: label,
+      description: label,
+      url,
+      behaviorHints: { notWebReady: true }
+    };
+  });
+}
+
 async function handleStream(id, type) {
   if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
-  const slug = await resolveSlug(parsed ? parsed.base : id, type);
+  const imdbBase = parsed ? parsed.base : id;
+  const { slug, tmdbId } = await resolveIds(imdbBase, type);
+  const season = parsed?.season || null;
+  const episode = parsed?.episode || null;
+  const netprime = buildNetprimeStreams(tmdbId, type, season, episode);
+
   if (type === 'series') {
     const onlyFlix = slug ? await handleSeriesStream(slug) : { streams: [] };
-    return { streams: [...onlyFlix.streams, ...await fetchHdHubStreams(id, type)] };
+    return { streams: [...onlyFlix.streams, ...netprime, ...await fetchHdHubStreams(id, type)] };
   }
-  if (!slug) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
+  if (!slug) return { streams: [...netprime, ...await fetchHdHubStreams(imdbBase, type)] };
 
   let page;
   try {
     const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
     page = await response.text();
   } catch {
-    return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
+    return { streams: [...netprime, ...await fetchHdHubStreams(imdbBase, type)] };
   }
 
   const match = page.match(/tt\d{7,8}/);
-  if (!match) return { streams: await fetchHdHubStreams(parsed ? parsed.base : id, type) };
+  if (!match) return { streams: [...netprime, ...await fetchHdHubStreams(imdbBase, type)] };
   const tt = match[0];
 
   const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
@@ -335,7 +373,7 @@ async function handleStream(id, type) {
     };
   });
   return {
-    streams: [...onlyFlixStreams, ...await fetchHdHubStreams(tt, type)]
+    streams: [...onlyFlixStreams, ...netprime, ...await fetchHdHubStreams(tt, type)]
   };
 }
 export default {

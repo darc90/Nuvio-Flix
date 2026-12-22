@@ -34,7 +34,7 @@ test('manifest endpoint returns Stremio manifest with CORS', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const manifest = await res.json();
-  assert.equal(manifest.description, 'Streams from OnlyFlix and HDHub using the catalogs built into Nuvio');
+  assert.equal(manifest.description, 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio');
   assert.equal(manifest.id, 'org.nuvioflix');
   assert.deepEqual(manifest.resources, ['stream']);
   assert.equal(manifest.catalogs, undefined);
@@ -263,15 +263,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.15');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.15');
+  assert.equal(manifest.version, '1.0.16');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.16');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.15');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.16');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -572,4 +572,86 @@ test('stream enforces the 3GB HDHub cap and the 1080p/720p allowlist', async () 
   assert.equal(body.streams[4].behaviorHints.videoSize, 2974264852);
   assert.equal(body.streams[5].behaviorHints.videoSize, max);
   assert.equal(body.streams[6].behaviorHints.videoSize, max);
+});
+
+test('movie tt stream includes NetPrime embeds after OnlyFlix miss', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt9696810.json')) {
+      return new Response(JSON.stringify({ meta: { moviedb_id: 969681, name: 'Test Movie', releaseInfo: '2024' } }), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) {
+      return new Response(JSON.stringify([]), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('hdhub.thevolecitor.qzz.io/')) {
+      return new Response(JSON.stringify({ streams: [] }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt9696810.json'));
+  const body = await res.json();
+  assert.deepEqual(body.streams.map((s) => s.name), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
+  assert.deepEqual(body.streams.map((s) => s.url), [
+    'https://vidcore.io/movie/969681?autoplay=1',
+    'https://www.vidy.st/movie/969681',
+    'https://embedmaster.link/movie/969681',
+    'https://cinemaos.in/player/969681',
+    'https://ythd.org/embed/movie/969681',
+    'https://play.xpass.top/e/movie/969681'
+  ]);
+  for (const s of body.streams) assert.equal(s.behaviorHints.notWebReady, true);
+});
+
+test('series tt stream includes NetPrime embeds with season/episode', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/series/tt0903747.json')) {
+      return new Response(JSON.stringify({ meta: { moviedb_id: 1396, name: 'Breaking Bad', releaseInfo: '2008' } }), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('onlyflix.to/wp-json/wp/v2/tvshows?search=')) {
+      return new Response(JSON.stringify([]), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('hdhub.thevolecitor.qzz.io/')) {
+      return new Response(JSON.stringify({ streams: [] }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
+  const body = await res.json();
+  assert.deepEqual(body.streams.map((s) => s.url), [
+    'https://vidcore.io/tv/1396/1/1?autoplay=1',
+    'https://www.vidy.st/tv/1396/1/1',
+    'https://embedmaster.link/tv/1396/1/1',
+    'https://cinemaos.in/player/1396/1/1',
+    'https://ythd.org/embed/tv/1396/1/1',
+    'https://play.xpass.top/e/tv/1396/1/1'
+  ]);
+});
+
+test('stream order is OnlyFlix then NetPrime then HDHub', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt1234567.json')) {
+      return new Response(JSON.stringify({ meta: { moviedb_id: 969681, name: 'Dune: Part Three', releaseInfo: '2026' } }), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) {
+      return new Response(JSON.stringify([{ slug: 'dune-part-three', title: { rendered: 'Dune: Part Three' }, date: '2026-01-02T00:00:00' }]), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.includes('onlyflix.to/dune-part-three/')) {
+      return new Response('<html><head><meta name="description" content="Watch online on OnlyFlix in HD 1080p." /></head><body>tt1234567</body></html>', { headers: { 'content-type': 'text/html' } });
+    }
+    if (url.includes('v.vpn84.xyz/tt1234567/index.m3u8')) {
+      return new Response('#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:9,\nseg.m4s\n', { headers: { 'content-type': 'application/x-mpegURL' } });
+    }
+    if (url.includes('hdhub.thevolecitor.qzz.io/')) {
+      return new Response(JSON.stringify({ streams: [{ name: 'Hub . 1080p', url: 'https://pixeldrain.dev/api/file/ABC?download', behaviorHints: { videoSize: 1000 } }] }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'));
+  const body = await res.json();
+  const names = body.streams.map((s) => s.name);
+  assert.deepEqual(names.slice(0,4), ['OnlyFlix','OnlyFlix','OnlyFlix','OnlyFlix']);
+  assert.deepEqual(names.slice(4,10), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
+  assert.deepEqual(names.slice(10), ['HDHub']);
 });
