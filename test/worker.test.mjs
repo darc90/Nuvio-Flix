@@ -263,15 +263,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.16');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.16');
+  assert.equal(manifest.version, '1.0.17');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.17');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.16');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.17');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -591,7 +591,7 @@ test('movie tt stream includes NetPrime embeds after OnlyFlix miss', async () =>
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt9696810.json'));
   const body = await res.json();
   assert.deepEqual(body.streams.map((s) => s.name), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
-  assert.deepEqual(body.streams.map((s) => s.url), [
+  assert.deepEqual(body.streams.map((s) => s.externalUrl), [
     'https://vidcore.io/movie/969681?autoplay=1',
     'https://www.vidy.st/movie/969681',
     'https://embedmaster.link/movie/969681',
@@ -599,7 +599,7 @@ test('movie tt stream includes NetPrime embeds after OnlyFlix miss', async () =>
     'https://ythd.org/embed/movie/969681',
     'https://play.xpass.top/e/movie/969681'
   ]);
-  for (const s of body.streams) assert.equal(s.behaviorHints.notWebReady, true);
+  for (const s of body.streams) assert.equal(s.url, undefined);
 });
 
 test('series tt stream includes NetPrime embeds with season/episode', async () => {
@@ -618,7 +618,7 @@ test('series tt stream includes NetPrime embeds with season/episode', async () =
   });
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
   const body = await res.json();
-  assert.deepEqual(body.streams.map((s) => s.url), [
+  assert.deepEqual(body.streams.map((s) => s.externalUrl), [
     'https://vidcore.io/tv/1396/1/1?autoplay=1',
     'https://www.vidy.st/tv/1396/1/1',
     'https://embedmaster.link/tv/1396/1/1',
