@@ -311,15 +311,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.19');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.19');
+  assert.equal(manifest.version, '1.0.20');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.20');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.19');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.20');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -355,22 +355,22 @@ test('series catalog reads the tvshows REST endpoint', async () => {
 
 test('series stream uses OnlyFlix native players', async () => {
   const w = await loadWorker();
-  const urls = mockFetch((url) => {
+  const urls = mockFetch((url, init) => {
+    const resolved = seriesResolveResponse(url, init);
+    if (resolved) return resolved;
     if (url.includes('ofx-players')) return new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } });
     if (url.includes('/stream/series/from-qzknu.json')) return new Response('{"streams":[]}', { headers: { 'content-type': 'application/json' } });
     return new Response(SERIES_PAGE, { headers: { 'content-type': 'text/html' } });
   });
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/from-qzknu.json'));
   const body = await res.json();
-  assert.deepEqual(urls, [
-    'https://onlyflix.to/series/from-qzknu/',
-    'https://onlyflix.to/ofx-players/1546093?type=episode',
-    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=/stream/series/from-qzknu.json'
-  ]);
-  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
-  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
-  assert.deepEqual(body.streams.map((s) => s.url), SERIES_PLAYERS.data.players.map((p) => p.url));
-  assert.equal(body.streams[0].behaviorHints.notWebReady, true);
+  assert.equal(urls[0], 'https://onlyflix.to/series/from-qzknu/');
+  assert.equal(urls[1], 'https://onlyflix.to/ofx-players/1546093?type=episode');
+  assert.equal(urls.includes('https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=/stream/series/from-qzknu.json'), true);
+  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix']);
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD']);
+  assert.deepEqual(body.streams.map((s) => s.url), ['https://v.vpn84.xyz/tt9813792/s04e10/index.m3u8?b=1']);
+  assert.equal(body.streams[0].behaviorHints.notWebReady, false);
 });
 
 
@@ -384,8 +384,19 @@ const LUPIN_S1E2 = { success: true, data: { players: [
 const LUPIN_S4E1 = { success: true, data: { players: [
   { number: 1, url: 'https://balance.medmedia03.wiki/embed/tv/96677/4/1', quality: 'HD 1080p', name: 'Balance' }
 ] } };
+function seriesResolveResponse(url, init) {
+  if (url.includes('/r2/api/resolve')) {
+    const id = JSON.parse(init?.body || '{}').id || 'tt9813792/s04e10';
+    return new Response(JSON.stringify({ ok: true, format: 'hls', url: `https://v.vpn84.xyz/${id}/index.m3u8?b=1` }), { headers: { 'content-type': 'application/json' } });
+  }
+  if (url.includes('v.vpn84.xyz/')) return new Response('#EXTM3U\n', { headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
+  return null;
+}
+
 function mockLupinFetch() {
-  return mockFetch((url) => {
+  return mockFetch((url, init) => {
+    const resolved = seriesResolveResponse(url, init);
+    if (resolved) return resolved;
     if (url.includes('v3-cinemeta.strem.io')) return new Response(JSON.stringify({ meta: { id: 'tt2531336', name: 'Lupin', releaseInfo: '2021\u2013' } }), { headers: { 'content-type': 'application/json' } });
     if (url.includes('/wp-json/wp/v2/tvshows?')) return new Response(JSON.stringify([{ slug: 'lupin', title: { rendered: 'Lupin' }, date: '2021-01-01T00:00:00' }]), { headers: { 'content-type': 'application/json' } });
     if (url.includes('ofx-players/978953')) return new Response(JSON.stringify(LUPIN_S1E1), { headers: { 'content-type': 'application/json' } });
@@ -402,7 +413,7 @@ test('series stream defaults to season 1 episode 1 when selected season is a pla
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/lupin.json'))).json();
   assert.equal(urls.includes('https://onlyflix.to/ofx-players/978953?type=episode'), true);
   assert.equal(urls.includes('https://onlyflix.to/ofx-players/979003?type=episode'), false);
-  assert.equal(body.streams[0].url, 'https://player.vpn84.xyz/embed/tt2531336/s01e01');
+  assert.equal(body.streams[0].url, 'https://v.vpn84.xyz/tt2531336/s01e01/index.m3u8?b=1');
 });
 
 test('series stream uses the requested season and episode from an IMDb id', async () => {
@@ -410,7 +421,34 @@ test('series stream uses the requested season and episode from an IMDb id', asyn
   const urls = mockLupinFetch();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt2531336:1:2.json'))).json();
   assert.equal(urls.includes('https://onlyflix.to/ofx-players/978956?type=episode'), true);
-  assert.equal(body.streams[0].url, 'https://player.vpn84.xyz/embed/tt2531336/s01e02');
+  assert.equal(body.streams[0].url, 'https://v.vpn84.xyz/tt2531336/s01e02/index.m3u8?b=1');
+});
+
+
+test('series stream resolves vpn84 embed to direct HLS and drops dead embeds', async () => {
+  const w = await loadWorker();
+  const urls = mockFetch((url) => {
+    if (url.includes('ofx-players/978953')) return new Response(JSON.stringify({ success: true, data: { players: [
+      { number: 1, url: 'https://player.vpn84.xyz/embed/tt2531336/s01e01', quality: 'HD 1080p', name: 'Сineby' },
+      { number: 2, url: 'https://balance.medmedia03.wiki/embed/tv/96677/1/1', quality: 'HD 1080p', name: 'Balance' },
+      { number: 3, url: 'https://vidfast.vc/tv/tt2531336/1/1', quality: 'HD 1080p', name: 'vidfast.vc' }
+    ] } }), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('/r2/api/resolve')) return new Response(JSON.stringify({ ok: true, format: 'hls', url: 'https://v.vpn84.xyz/tt2531336/s01e01/index.m3u8?b=1' }), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('v.vpn84.xyz')) return new Response('#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nseg.m3u8\n', { headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
+    if (url.includes('balance.medmedia03.wiki')) return new Response('Not Found', { status: 404 });
+    if (url.includes('vidfast.vc')) return new Response('<html>player</html>', { headers: { 'content-type': 'text/html' } });
+    if (url.includes('hdhub.thevolecitor.qzz.io')) return new Response('{"streams":[]}', { headers: { 'content-type': 'application/json' } });
+    return new Response(LUPIN_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/lupin.json'))).json();
+  assert.equal(urls.includes('https://onlyflix.to/ofx-players/978953?type=episode'), true);
+  assert.deepEqual(body.streams, [{
+    name: 'OnlyFlix',
+    title: 'VPN84 . 1080p . HD',
+    description: 'VPN84 . 1080p . HD',
+    url: 'https://v.vpn84.xyz/tt2531336/s01e01/index.m3u8?b=1',
+    behaviorHints: { notWebReady: false }
+  }]);
 });
 
 test('series stream returns no streams when player API fails', async () => {
@@ -458,7 +496,9 @@ test('stream maps an IMDb movie id from the built-in catalog to an OnlyFlix slug
 
 test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slug', async () => {
   const w = await loadWorker();
-  const urls = mockFetch((url) => {
+  const urls = mockFetch((url, init) => {
+    const resolved = seriesResolveResponse(url, init);
+    if (resolved) return resolved;
     if (url.includes('v3-cinemeta.strem.io')) return new Response(JSON.stringify(CINEMETA_SERIES), { headers: { 'content-type': 'application/json' } });
     if (url.includes('/wp-json/wp/v2/tvshows?')) return new Response(JSON.stringify([SERIES_POST]), { headers: { 'content-type': 'application/json' } });
     if (url.includes('ofx-players')) return new Response(JSON.stringify(SERIES_PLAYERS), { headers: { 'content-type': 'application/json' } });
@@ -469,7 +509,7 @@ test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slu
   assert.equal(urls[0], 'https://v3-cinemeta.strem.io/meta/series/tt9813792.json');
   assert.equal(urls[1].includes('search=From'), true);
   assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
-  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD']);
 });
 
 const HDHUB_CONFIG = 'eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjEwODBwLDcyMHAiLCJtYXhWaWRlb1NpemUiOjMwMDAwMDAwMDAsInNvcnQiOiJkZXNjIn0=';
@@ -548,7 +588,9 @@ const HDHUB_SERIES = { streams: [
 const hdHubSeriesUrl = (id) => `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}/stream/series/${id}.json`;
 function mockSeriesWithHdHub(hdHubId, hdHubHandler) {
   const target = hdHubSeriesUrl(hdHubId);
-  return mockFetch((url) => {
+  return mockFetch((url, init) => {
+    const resolved = seriesResolveResponse(url, init);
+    if (resolved) return resolved;
     if (url.includes('v3-cinemeta.strem.io')) return hdHubJson(CINEMETA_SERIES);
     if (url.includes('/wp-json/wp/v2/tvshows?')) return hdHubJson([SERIES_POST]);
     if (url.includes('ofx-players')) return hdHubJson(SERIES_PLAYERS);
@@ -567,10 +609,10 @@ test('series stream appends episode-specific HDHub streams', async () => {
   assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
   assert.equal(urls.includes(hdHubSeriesUrl('tt9813792:1:1')), true);
   const body = await res.json();
-  assert.equal(body.streams.length, 5);
-  assert.deepEqual(body.streams.slice(0, 3).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
-  assert.deepEqual(body.streams.slice(3).map((s) => s.name), ['HDHub', 'HDHub']);
-  assert.deepEqual(body.streams.slice(3).map((s) => s.title), ['HdHub . 1080p . HD', 'HdHub . 720p . HD']);
+  assert.equal(body.streams.length, 3);
+  assert.deepEqual(body.streams.slice(0, 1).map((s) => s.name), ['OnlyFlix']);
+  assert.deepEqual(body.streams.slice(1).map((s) => s.name), ['HDHub', 'HDHub']);
+  assert.deepEqual(body.streams.slice(1).map((s) => s.title), ['HdHub . 1080p . HD', 'HdHub . 720p . HD']);
 });
 
 test('series stream without episode uses season-pack HDHub endpoint', async () => {
@@ -578,8 +620,8 @@ test('series stream without episode uses season-pack HDHub endpoint', async () =
   const urls = mockSeriesWithHdHub('tt9813792', () => hdHubJson(HDHUB_SERIES));
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt9813792.json'))).json();
   assert.equal(urls.includes(hdHubSeriesUrl('tt9813792')), true);
-  assert.equal(body.streams.length, 5);
-  assert.deepEqual(body.streams.slice(3).map((s) => s.name), ['HDHub', 'HDHub']);
+  assert.equal(body.streams.length, 3);
+  assert.deepEqual(body.streams.slice(1).map((s) => s.name), ['HDHub', 'HDHub']);
 });
 
 test('series route accepts IMDb id with season and episode', async () => {

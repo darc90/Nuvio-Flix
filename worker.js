@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.19',
+  version: '1.0.20',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -171,6 +171,46 @@ function selectSeriesPostId(page, season, episode) {
   return page.match(/data-player-post-id="(\d+)"/)?.[1] || null;
 }
 
+async function resolveSeriesPlayer(player) {
+  const url = String(player?.url || '');
+  const vpn84 = url.match(/player\.vpn84\.xyz\/embed\/(tt\d+)\/s(\d{2})e(\d{2})/i);
+  if (vpn84) {
+    const [, tt, s, e] = vpn84;
+    try {
+      const res = await fetch('https://player.vpn84.xyz/r2/api/resolve', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'origin': 'https://player.vpn84.xyz',
+          'referer': 'https://player.vpn84.xyz/',
+          'User-Agent': BROWSER_UA
+        },
+        body: JSON.stringify({ type: 'r2', id: `${tt}/s${s.toLowerCase()}e${e}`, season: Number(s), episode: Number(e), index: 0 }),
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.ok || data.format !== 'hls' || !/^https:\/\//.test(data.url || '')) return null;
+      const check = await fetch(data.url, {
+        headers: { 'User-Agent': BROWSER_UA, referer: 'https://player.vpn84.xyz/' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!check.ok || !(await check.text()).startsWith('#EXTM3U')) return null;
+      return { url: data.url, notWebReady: false };
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    if (String(res.headers.get('content-type') || '').toLowerCase().includes('text/html')) return null;
+    return { url, notWebReady: true };
+  } catch {
+    return null;
+  }
+}
+
 async function handleSeriesStream(id, season, episode) {
   let page;
   try {
@@ -192,15 +232,17 @@ async function handleSeriesStream(id, season, episode) {
     return { streams: [] };
   }
   const players = Array.isArray(payload?.data?.players) ? payload.data.players : [];
+  const resolved = (await Promise.all(players.map(async (player) => ({ player, target: await resolveSeriesPlayer(player) }))))
+    .filter((entry) => entry.target);
   return {
-    streams: players.map((player) => {
+    streams: resolved.map(({ player, target }) => {
       const label = `${playerHostLabel(player.url)} . ${parsePlayerQuality(player.quality).resolution} . ${parsePlayerQuality(player.quality).quality}`;
       return {
         name: 'OnlyFlix',
         title: label,
         description: label,
-        url: player.url,
-        behaviorHints: { notWebReady: true }
+        url: target.url,
+        behaviorHints: { notWebReady: target.notWebReady }
       };
     })
   };
