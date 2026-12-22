@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.20',
+  version: '1.0.22',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -459,23 +459,29 @@ function vidyProxyUrl(origin, url) {
 
 async function resolveVidySources(tmdbId, type, season, episode, origin) {
   const mediaId = String(tmdbId);
-  try {
-    const seedResponse = await fetch(`${VIDY_API}/seed?mediaId=${mediaId}`, {
-      headers: VIDY_HEADERS,
-      signal: AbortSignal.timeout(4000)
-    });
-    if (!seedResponse.ok) return [];
-    const seed = (await seedResponse.json()).seed;
-    if (!seed) return [];
-    const params = { mediaType: type === 'series' ? 'tv' : 'movie', tmdbId: mediaId };
-    if (type === 'series') {
-      params.seasonId = String(season || 1);
-      params.episodeId = String(episode || 1);
-    }
-    for (const city of ['miami']) {
-      const endpoint = `${VIDY_API}/${city}/sources?${new URLSearchParams({ ...params, seed })}`;
+  const params = { mediaType: type === 'series' ? 'tv' : 'movie', tmdbId: mediaId };
+  if (type === 'series') {
+    params.seasonId = String(season || 1);
+    params.episodeId = String(episode || 1);
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const seedResponse = await fetch(`${VIDY_API}/seed?mediaId=${mediaId}`, {
+        headers: VIDY_HEADERS,
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!seedResponse.ok) {
+        if (attempt === 0) { await new Promise((r) => setTimeout(r, 1200)); continue; }
+        return [];
+      }
+      const seed = (await seedResponse.json()).seed;
+      if (!seed) return [];
+      const endpoint = `${VIDY_API}/miami/sources?${new URLSearchParams({ ...params, seed })}`;
       const response = await fetch(endpoint, { headers: VIDY_HEADERS, signal: AbortSignal.timeout(5000) });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        if (attempt === 0) { await new Promise((r) => setTimeout(r, 1200)); continue; }
+        return [];
+      }
       const payload = await response.text();
       try {
         const data = JSON.parse(vidyDecrypt(payload, seed, mediaId));
@@ -488,27 +494,28 @@ async function resolveVidySources(tmdbId, type, season, episode, origin) {
           }
         }
         const wanted = ['1080p', '720p', '2160p', '480p'].filter((q) => byQuality.has(q));
-        if (!wanted.length) continue;
+        if (!wanted.length) return [];
         return wanted.slice(0, 2).map((quality) => {
           const label = `VIDEASY . ${quality} . ${quality === '480p' ? 'SD' : 'HD'}`;
           return {
             name: 'NetPrime',
             title: label,
             description: label,
-            url: vidyProxyUrl(origin, byQuality.get(quality)),
+            url: byQuality.get(quality),
             behaviorHints: { notWebReady: false }
           };
         });
       } catch {
-        continue;
+        if (attempt === 0) { await new Promise((r) => setTimeout(r, 1200)); continue; }
+        return [];
       }
+    } catch {
+      if (attempt === 0) { await new Promise((r) => setTimeout(r, 1200)); continue; }
+      return [];
     }
-  } catch {
-    return [];
   }
   return [];
 }
-
 
 async function handleVidyPlaylist(request) {
   const raw = new URL(request.url).searchParams.get('u') || '';
@@ -551,10 +558,63 @@ async function handleVidyPlaylist(request) {
   }
 }
 
+async function scrapeCinemaOS(tmdbId, type, season, episode) {
+  try {
+    const playerUrl = `https://cinemaos.in/player/${tmdbId}/${type === 'series' ? `${season}/${episode}` : ''}`;
+    const html = await (await fetch(playerUrl, { headers: { 'User-Agent': BROWSER_UA } })).text();
+    const tokenIdx = html.indexOf('scrapeToken');
+    if (tokenIdx < 0) return [];
+    const st = html.slice(tokenIdx + 'scrapeToken'.length).match(/[A-Za-z0-9._]{20,}/)?.[0];
+    if (!st) return [];
+
+    const hmac = async (key, msg) => {
+      const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)))).map(b => b.toString(16).padStart(2, '0')).join('');
+    };
+
+    const info = `tmdbId:${tmdbId}|imdbId:|seasonId:${season || ''}|episodeId:${episode || ''}`;
+    const secret = await hmac('d3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3', await hmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', info));
+
+    const params = new URLSearchParams({ type: type === 'series' ? 'tv' : 'movie', tmdbId, seasonId: String(season || ''), episodeId: String(episode || ''), secret, _st: st, scraper: 'vf' });
+    const res = await fetch('https://cinemaos.in/api/relay/scrape?' + params, {
+      headers: { 'User-Agent': BROWSER_UA, 'Origin': 'https://cinemaos.in', 'Referer': playerUrl }
+    });
+    if (!res.ok) return [];
+
+    const j = await res.json();
+    const d = j.data;
+    if (!d?.salt || !d?.mao || !d?.cin || !d?.encrypted) return [];
+
+    const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
+    const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: hex(d.salt), iterations: 100000, hash: 'SHA-256' }, key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+
+    const ct = hex(d.encrypted);
+    const tag = hex(d.mao);
+    const combined = new Uint8Array(ct.length + tag.length);
+    combined.set(ct);
+    combined.set(tag, ct.length);
+
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(d.cin) }, aes, combined);
+    const parsed = JSON.parse(new TextDecoder().decode(plain));
+    const srcs = Object.values(parsed.sources || {});
+
+    return srcs.filter((s) => s.url && s.type === 'hls').map((s) => ({
+      name: 'NetPrime',
+      title: `${s.server} . ${s.quality || 'Auto'} . HD`,
+      description: `${s.server} . ${s.quality || 'Auto'} . HD`,
+      url: s.url,
+      behaviorHints: { notWebReady: false }
+    }));
+  } catch (e) {
+    return [];
+  }
+}
+
 async function buildNetprimeStreams(tmdbId, type, season, episode, origin) {
   if (!tmdbId) return [];
   const isSeries = type === 'series';
-  const inline = await resolveVidySources(tmdbId, type, season, episode, origin);
+  const [inline, god] = await Promise.all([resolveVidySources(tmdbId, type, season, episode, origin), scrapeCinemaOS(tmdbId, type, season, episode)]);
   const embedded = NETPRIME_SERVERS.filter((server) => server.name !== 'VIDEASY').map((server) => {
     let url = isSeries
       ? `${server.tv}${tmdbId}/${season || 1}/${episode || 1}`
@@ -568,7 +628,7 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, origin) {
       externalUrl: url
     };
   });
-  return [...inline, ...embedded];
+  return [...inline, ...god, ...embedded];
 }
 
 
@@ -638,6 +698,33 @@ export default {
     if (rawPath === '/manifest.json') return json({ ...MANIFEST, logo: new URL(`/logo.png?v=${MANIFEST.version}`, request.url).href });
 
     if (rawPath === '/logo.png') return logoResponse();
+
+if (rawPath === '/debug-scrape') {
+      const hmac = async (key, msg) => {
+        const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)))).map(b => b.toString(16).padStart(2, '0')).join('');
+      };
+      const secret = await hmac('d3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3', await hmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', 'tmdbId:96677|imdbId:tt2531336|seasonId:1|episodeId:1'));
+      const params = { type: 'tv', tmdbId: '96677', imdbId: 'tt2531336', seasonId: '1', episodeId: '1', t: 'Lupin', ry: '2021', secret, _st: "1798004756.c4e7cc417da4cbf8a5194e7fb1df9cde592bd3bfbf678343039679449960a336", scraper: 'vf' };
+      const r = await fetch('https://cinemaos.in/api/relay/scrape?' + new URLSearchParams(params), { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/player/96677/1/1' } });
+      const j = await r.json();
+      const d = j.data;
+      if (!d?.salt || !d?.mao || !d?.cin) return json({ status: r.status, keys: Object.keys(j), dkeys: d && Object.keys(d) });
+      try {
+      const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
+      const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: hex(d.salt), iterations: 100000, hash: 'SHA-256' }, key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(d.cin), tag: hex(d.mao) }, aes, hex(d.encrypted));
+      const parsed = JSON.parse(new TextDecoder().decode(plain));
+      const srcs = Object.values(parsed.sources || {});
+      const checks = [];
+      for (const s of srcs.slice(0, 3)) {
+        try { const sr = await fetch(s.url, { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/' }, signal: AbortSignal.timeout(5000) }); checks.push(s.server + ':' + sr.status + ':' + (await sr.text()).startsWith('#EXTM3U')); }
+        catch (e) { checks.push(s.server + ':ERR:' + e.message); }
+      }
+      return json({ status: r.status, count: srcs.length, checks, first: srcs[0]?.url?.slice(0, 90) });
+      } catch (e) { return json({ error: String(e), dkeys: Object.keys(d) }); }
+    }
 
     if (rawPath === '/vidy/m3u8') return handleVidyPlaylist(request);
 
