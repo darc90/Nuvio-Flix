@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.20',
+  version: '1.0.21',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -638,6 +638,33 @@ export default {
     if (rawPath === '/manifest.json') return json({ ...MANIFEST, logo: new URL(`/logo.png?v=${MANIFEST.version}`, request.url).href });
 
     if (rawPath === '/logo.png') return logoResponse();
+
+if (rawPath === '/debug-scrape') {
+      const hmac = async (key, msg) => {
+        const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)))).map(b => b.toString(16).padStart(2, '0')).join('');
+      };
+      const secret = await hmac('d3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3', await hmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', 'tmdbId:96677|imdbId:tt2531336|seasonId:1|episodeId:1'));
+      const params = { type: 'tv', tmdbId: '96677', imdbId: 'tt2531336', seasonId: '1', episodeId: '1', t: 'Lupin', ry: '2021', secret, _st: "1798004756.c4e7cc417da4cbf8a5194e7fb1df9cde592bd3bfbf678343039679449960a336", scraper: 'vf' };
+      const r = await fetch('https://cinemaos.in/api/relay/scrape?' + new URLSearchParams(params), { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/player/96677/1/1' } });
+      const j = await r.json();
+      const d = j.data;
+      if (!d?.salt || !d?.mao || !d?.cin) return json({ status: r.status, keys: Object.keys(j), dkeys: d && Object.keys(d) });
+      try {
+      const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
+      const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: hex(d.salt), iterations: 100000, hash: 'SHA-256' }, key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(d.cin), tag: hex(d.mao) }, aes, hex(d.encrypted));
+      const parsed = JSON.parse(new TextDecoder().decode(plain));
+      const srcs = Object.values(parsed.sources || {});
+      const checks = [];
+      for (const s of srcs.slice(0, 3)) {
+        try { const sr = await fetch(s.url, { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/' }, signal: AbortSignal.timeout(5000) }); checks.push(s.server + ':' + sr.status + ':' + (await sr.text()).startsWith('#EXTM3U')); }
+        catch (e) { checks.push(s.server + ':ERR:' + e.message); }
+      }
+      return json({ status: r.status, count: srcs.length, checks, first: srcs[0]?.url?.slice(0, 90) });
+      } catch (e) { return json({ error: String(e), dkeys: Object.keys(d) }); }
+    }
 
     if (rawPath === '/vidy/m3u8') return handleVidyPlaylist(request);
 
