@@ -28,6 +28,54 @@ function mockFetch(handler) {
   return urls;
 }
 
+// Mirrors VIDEASY's mvm1 stream cipher so fixtures stay deterministic offline.
+const VIDY_L = [1116352408,1899447441,3049323471,3921009573,961987163,1508970993,2453635748,2870763221,3624381080,310598401,607225278,1426881987,1925078388,2162078206,2614888103,3248222580];
+const vidyMix = (e) => { e >>>= 0; e ^= e >>> 16; e = Math.imul(e, 2246822507) >>> 0; e ^= e >>> 13; e = Math.imul(e, 3266489909) >>> 0; return (e ^= e >>> 16) >>> 0; };
+const vidyRotl = (e, n) => { e >>>= 0; n &= 31; return n === 0 ? e >>> 0 : ((e << n) | (e >>> (32 - n))) >>> 0; };
+function encryptVidy(seed, mediaId, data) {
+  let state = vidyMix(((() => { let h = 2166136261; for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0; return vidyMix(h); })()) ^ vidyMix((mediaId >>> 0) ^ 2654435769)) >>> 0;
+  const table = new Array(61);
+  for (let i = 0; i < 8; i++) {
+    const slot = state % 61;
+    state = vidyRotl((state + 2654435769) >>> 0, 7 + (7 & i));
+    table[slot] = (state ^ vidyMix(state)) >>> 0;
+    state = vidyMix((state + slot) >>> 0);
+  }
+  let acc = vidyMix(2779096485 ^ state) >>> 0;
+  const plain = new TextEncoder().encode('mvm1' + JSON.stringify(data));
+  const ks = new Uint8Array(plain.length);
+  let counter = 0;
+  for (let i = 0; i < plain.length;) {
+    const d = acc % 61;
+    const x = table[d] >>> 0;
+    const v = (x ^ Math.imul(2654435769, (counter++) + 1) >>> 0) >>> 0;
+    const mask = 0 - Number(d in table);
+    const mixed = (((acc ^ v) >>> 0) | ((acc & v & mask) >>> 0)) >>> 0;
+    const next = vidyMix(((vidyRotl((mixed + acc) >>> 0, 31 & d) ^ vidyRotl(acc, 31 & Math.imul(d, 7))) >>> 0) + 2654435769 >>> 0);
+    table[d] = next >>> 0;
+    acc = next;
+    const val = next >>> 0;
+    ks[i++] = 255 & val;
+    if (i < plain.length) ks[i++] = (val >>> 8) & 255;
+    if (i < plain.length) ks[i++] = (val >>> 16) & 255;
+    if (i < plain.length) ks[i++] = (val >>> 24) & 255;
+  }
+  const out = new Uint8Array(plain.length);
+  for (let i = 0; i < plain.length; i++) out[i] = plain[i] ^ ks[i];
+  return Buffer.from(out).toString('base64url');
+}
+const VIDY_SEED = '12345678.abcdefghijklmnopqrst';
+const vidySources = (m3u8) => ({ sources: [{ quality: '1080p', url: m3u8 }, { quality: '720p', url: m3u8.replace('1080p', '720p') }], subtitles: [], playlist: m3u8.replace(/index-s\d+p-v1-a1\.m3u8/, 'master.m3u8') });
+function mockVidy(urls, seed, mediaId, payload) {
+  if (urls.includes('api.wecollege.net/seed?')) {
+    return new Response(JSON.stringify({ seed, ttlMs: 30000 }), { headers: { 'content-type': 'application/json' } });
+  }
+  if (urls.includes('api.wecollege.net/miami/sources?')) {
+    return new Response(payload, { headers: { 'content-type': 'text/plain' } });
+  }
+  return null;
+}
+
 test('manifest endpoint returns Stremio manifest with CORS', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
@@ -263,15 +311,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.17');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.17');
+  assert.equal(manifest.version, '1.0.18');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.18');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.17');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.18');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -574,9 +622,13 @@ test('stream enforces the 3GB HDHub cap and the 1080p/720p allowlist', async () 
   assert.equal(body.streams[6].behaviorHints.videoSize, max);
 });
 
-test('movie tt stream includes NetPrime embeds after OnlyFlix miss', async () => {
+test('movie tt stream includes inline VIDEASY and NetPrime embeds after OnlyFlix miss', async () => {
   const w = await loadWorker();
-  mockFetch((url) => {
+  const m3u8 = 'https://moon.goldenkite.top/vd/test/index-s1080p-v1-a1.m3u8?s=abc';
+  const encrypted = encryptVidy(VIDY_SEED, '969681', vidySources(m3u8));
+  const urls = mockFetch((url) => {
+    const vidy = mockVidy(url, VIDY_SEED, '969681', encrypted);
+    if (vidy) return vidy;
     if (url.includes('v3-cinemeta.strem.io/meta/movie/tt9696810.json')) {
       return new Response(JSON.stringify({ meta: { moviedb_id: 969681, name: 'Test Movie', releaseInfo: '2024' } }), { headers: { 'content-type': 'application/json' } });
     }
@@ -590,21 +642,27 @@ test('movie tt stream includes NetPrime embeds after OnlyFlix miss', async () =>
   });
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt9696810.json'));
   const body = await res.json();
-  assert.deepEqual(body.streams.map((s) => s.name), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
-  assert.deepEqual(body.streams.map((s) => s.externalUrl), [
+  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['NetPrime', 'NetPrime']);
+  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.title), ['VIDEASY . 1080p . HD', 'VIDEASY . 720p . HD']);
+  assert.equal(body.streams[0].url, 'https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent(m3u8));
+  assert.equal(body.streams[0].externalUrl, undefined);
+  assert.deepEqual(body.streams.slice(2).map((s) => s.externalUrl), [
     'https://vidcore.io/movie/969681?autoplay=1',
-    'https://www.vidy.st/movie/969681',
     'https://embedmaster.link/movie/969681',
     'https://cinemaos.in/player/969681',
     'https://ythd.org/embed/movie/969681',
     'https://play.xpass.top/e/movie/969681'
   ]);
-  for (const s of body.streams) assert.equal(s.url, undefined);
+  assert.equal(urls.some((u) => u.includes('api.wecollege.net/miami/sources?') && u.includes('mediaType=movie') && u.includes('tmdbId=969681')), true);
 });
 
-test('series tt stream includes NetPrime embeds with season/episode', async () => {
+test('series tt stream includes inline VIDEASY and NetPrime embeds with season/episode', async () => {
   const w = await loadWorker();
-  mockFetch((url) => {
+  const m3u8 = 'https://moon.goldenkite.top/vd/series/index-s1080p-v1-a1.m3u8?s=abc';
+  const encrypted = encryptVidy(VIDY_SEED, '1396', vidySources(m3u8));
+  const urls = mockFetch((url) => {
+    const vidy = mockVidy(url, VIDY_SEED, '1396', encrypted);
+    if (vidy) return vidy;
     if (url.includes('v3-cinemeta.strem.io/meta/series/tt0903747.json')) {
       return new Response(JSON.stringify({ meta: { moviedb_id: 1396, name: 'Breaking Bad', releaseInfo: '2008' } }), { headers: { 'content-type': 'application/json' } });
     }
@@ -618,14 +676,32 @@ test('series tt stream includes NetPrime embeds with season/episode', async () =
   });
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
   const body = await res.json();
-  assert.deepEqual(body.streams.map((s) => s.externalUrl), [
+  assert.equal(body.streams[0].name, 'NetPrime');
+  assert.equal(body.streams[0].url, 'https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent(m3u8));
+  assert.deepEqual(body.streams.slice(2).map((s) => s.externalUrl), [
     'https://vidcore.io/tv/1396/1/1?autoplay=1',
-    'https://www.vidy.st/tv/1396/1/1',
     'https://embedmaster.link/tv/1396/1/1',
     'https://cinemaos.in/player/1396/1/1',
     'https://ythd.org/embed/tv/1396/1/1',
     'https://play.xpass.top/e/tv/1396/1/1'
   ]);
+  assert.equal(urls.some((u) => u.includes('api.wecollege.net/miami/sources?') && u.includes('mediaType=tv') && u.includes('seasonId=1') && u.includes('episodeId=1')), true);
+});
+
+test('/vidy/m3u8 proxies upstream playlist with referer and rewrites nested playlists', async () => {
+  const w = await loadWorker();
+  const master = 'https://moon.goldenkite.top/vd/test/master.m3u8?s=abc';
+  let seenHeaders;
+  mockFetch((url, init) => {
+    seenHeaders = init?.headers;
+    return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nsd/30/index-s1080p-v1-a1.m3u8?s=abc\n#EXTINF:6,\nhttps://peakpine.top/vd/test/seg-1.m4s\n', { headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
+  });
+  const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent(master)));
+  const text = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(seenHeaders['Referer'], 'https://www.vidy.st/');
+  assert.equal(text.includes('https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent('https://moon.goldenkite.top/vd/test/sd/30/index-s1080p-v1-a1.m3u8?s=abc')), true);
+  assert.equal(text.includes('https://peakpine.top/vd/test/seg-1.m4s'), true);
 });
 
 test('stream order is OnlyFlix then NetPrime then HDHub', async () => {
@@ -652,6 +728,6 @@ test('stream order is OnlyFlix then NetPrime then HDHub', async () => {
   const body = await res.json();
   const names = body.streams.map((s) => s.name);
   assert.deepEqual(names.slice(0,4), ['OnlyFlix','OnlyFlix','OnlyFlix','OnlyFlix']);
-  assert.deepEqual(names.slice(4,10), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
-  assert.deepEqual(names.slice(10), ['HDHub']);
+  assert.deepEqual(names.slice(4,9), ['NetPrime','NetPrime','NetPrime','NetPrime','NetPrime']);
+  assert.deepEqual(names.slice(9), ['HDHub']);
 });
