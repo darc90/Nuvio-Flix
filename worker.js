@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.22',
+  version: '1.0.23',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -564,7 +564,7 @@ async function scrapeCinemaOS(tmdbId, type, season, episode) {
     const html = await (await fetch(playerUrl, { headers: { 'User-Agent': BROWSER_UA } })).text();
     const tokenIdx = html.indexOf('scrapeToken');
     if (tokenIdx < 0) return [];
-    const st = html.slice(tokenIdx + 'scrapeToken'.length).match(/[A-Za-z0-9._]{20,}/)?.[0];
+    const st = html.match(/scrapeToken\\\\":\\\\"([^"\\\\]+)/)?.[1] || html.match(/scrapeToken":"([^"]+)/)?.[1];
     if (!st) return [];
 
     const hmac = async (key, msg) => {
