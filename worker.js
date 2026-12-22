@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.16',
+  version: '1.0.17',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -309,13 +309,12 @@ function buildNetprimeStreams(tmdbId, type, season, episode) {
       ? `${server.tv}${tmdbId}/${season || 1}/${episode || 1}`
       : `${server.movie}${tmdbId}`;
     if (server.autoplay) url += `${url.includes('?') ? '&' : '?'}autoplay=1`;
-    const label = `${server.name} . Embed`;
+    const label = `${server.name} . Embed (Browser)`;
     return {
       name: 'NetPrime',
       title: label,
       description: label,
-      url,
-      behaviorHints: { notWebReady: true }
+      externalUrl: url
     };
   });
 }
