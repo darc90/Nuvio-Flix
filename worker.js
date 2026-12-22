@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.17',
+  version: '1.0.18',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix, NetPrime, and HDHub using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -31,6 +31,20 @@ const HDHUB_BASE = `https://hdhub.thevolecitor.qzz.io/${HDHUB_CONFIG}`;
 const HDHUB_SETTINGS = JSON.parse(atob(HDHUB_CONFIG));
 const HDHUB_QUALITIES = new Set(String(HDHUB_SETTINGS.qualities || '').split(',').map((q) => q.trim()).filter(Boolean));
 const HDHUB_MAX_SIZE = Number(HDHUB_SETTINGS.maxVideoSize) || 0;
+
+const VIDY_API = 'https://api.wecollege.net';
+const VIDY_HEADERS = {
+  'User-Agent': BROWSER_UA,
+  'Origin': 'https://www.vidy.st',
+  'Referer': 'https://www.vidy.st/',
+  'Accept': '*/*',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Sec-Fetch-Site': 'cross-site',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Dest': 'empty'
+};
+const VIDY_L = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580];
+const VIDY_MAGIC = [109, 118, 109, 49];
 
 const NETPRIME_SERVERS = [
   { name: 'VIDCORE', movie: 'https://vidcore.io/movie/', tv: 'https://vidcore.io/tv/', autoplay: true },
@@ -301,10 +315,179 @@ function parseImdbId(id) {
   return { base: match[1], season: match[2] || null, episode: match[3] || null };
 }
 
-function buildNetprimeStreams(tmdbId, type, season, episode) {
+
+function vidyMix(e) {
+  e >>>= 0;
+  e ^= e >>> 16;
+  e = Math.imul(e, 2246822507) >>> 0;
+  e ^= e >>> 13;
+  e = Math.imul(e, 3266489909) >>> 0;
+  return (e ^= e >>> 16) >>> 0;
+}
+
+function vidyRotl(e, t) {
+  e >>>= 0;
+  t &= 31;
+  return t === 0 ? e >>> 0 : ((e << t) | (e >>> (32 - t))) >>> 0;
+}
+
+function vidyInitState(seed, mediaId) {
+  const fnv = (text) => {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+    return vidyMix(hash);
+  };
+  const acc = (text) => {
+    let hash = 1732584193;
+    for (let i = 0; i < text.length; i++) hash = vidyRotl((hash ^ Math.imul(text.charCodeAt(i), VIDY_L[15 & i])) >>> 0, 5);
+    return vidyMix(hash);
+  };
+  const table = new Array(61);
+  let state = vidyMix(fnv(seed) ^ vidyMix((mediaId >>> 0) ^ 2654435769)) >>> 0;
+  for (let i = 0; i < 8; i++) {
+    const slot = state % 61;
+    state = vidyRotl((state + 2654435769) >>> 0, 7 + (7 & i));
+    table[slot] = (state ^ vidyMix(state)) >>> 0;
+    state = vidyMix((state + slot) >>> 0);
+  }
+  return { table, acc: vidyMix(2779096485 ^ state) >>> 0 };
+}
+
+function vidyNextByte(state, counter) {
+  const { table } = state;
+  const d = state.acc % 61;
+  const mask = 0 - Number(d in table);
+  const x = table[d] >>> 0;
+  const v = (x ^ Math.imul(2654435769, counter + 1) >>> 0) >>> 0;
+  const mixed = (((state.acc ^ v) >>> 0) | ((state.acc & v & mask) >>> 0)) >>> 0;
+  const next = vidyMix(((vidyRotl((mixed + state.acc) >>> 0, 31 & d) ^ vidyRotl(state.acc, 31 & Math.imul(d, 7))) >>> 0) + 2654435769 >>> 0);
+  table[d] = next >>> 0;
+  state.acc = next;
+  return next >>> 0;
+}
+
+function vidyDecrypt(payload, seed, mediaId) {
+  const normalized = payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(4 * Math.ceil(payload.length / 4), '=');
+  const raw = atob(normalized);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const state = vidyInitState(seed, mediaId);
+  const keystream = new Uint8Array(bytes.length);
+  let counter = 0;
+  for (let i = 0; i < bytes.length;) {
+    const value = vidyNextByte(state, counter++);
+    keystream[i++] = 255 & value;
+    if (i < bytes.length) keystream[i++] = (value >>> 8) & 255;
+    if (i < bytes.length) keystream[i++] = (value >>> 16) & 255;
+    if (i < bytes.length) keystream[i++] = (value >>> 24) & 255;
+  }
+  for (let i = 0; i < bytes.length; i++) bytes[i] ^= keystream[i];
+  for (let i = 0; i < VIDY_MAGIC.length; i++) if (bytes[i] !== VIDY_MAGIC[i]) throw new Error('bad seed');
+  return new TextDecoder().decode(bytes.subarray(VIDY_MAGIC.length));
+}
+
+function vidyProxyUrl(origin, url) {
+  return `${origin}/vidy/m3u8?u=${encodeURIComponent(url)}`;
+}
+
+async function resolveVidySources(tmdbId, type, season, episode, origin) {
+  const mediaId = String(tmdbId);
+  try {
+    const seedResponse = await fetch(`${VIDY_API}/seed?mediaId=${mediaId}`, {
+      headers: VIDY_HEADERS,
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!seedResponse.ok) return [];
+    const seed = (await seedResponse.json()).seed;
+    if (!seed) return [];
+    const params = { mediaType: type === 'series' ? 'tv' : 'movie', tmdbId: mediaId };
+    if (type === 'series') {
+      params.seasonId = String(season || 1);
+      params.episodeId = String(episode || 1);
+    }
+    for (const city of ['miami']) {
+      const endpoint = `${VIDY_API}/${city}/sources?${new URLSearchParams({ ...params, seed })}`;
+      const response = await fetch(endpoint, { headers: VIDY_HEADERS, signal: AbortSignal.timeout(5000) });
+      if (!response.ok) continue;
+      const payload = await response.text();
+      try {
+        const data = JSON.parse(vidyDecrypt(payload, seed, mediaId));
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        const byQuality = new Map();
+        for (const source of sources) {
+          if (source?.url && /^https:\/\//.test(source.url) && /\.m3u8(?:\?|$)/i.test(source.url)) {
+            const quality = String(source.quality || '').match(/\d{3,4}p/i)?.[0];
+            if (quality) byQuality.set(quality, source.url);
+          }
+        }
+        const wanted = ['1080p', '720p', '2160p', '480p'].filter((q) => byQuality.has(q));
+        if (!wanted.length) continue;
+        return wanted.slice(0, 2).map((quality) => {
+          const label = `VIDEASY . ${quality} . ${quality === '480p' ? 'SD' : 'HD'}`;
+          return {
+            name: 'NetPrime',
+            title: label,
+            description: label,
+            url: vidyProxyUrl(origin, byQuality.get(quality)),
+            behaviorHints: { notWebReady: false }
+          };
+        });
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
+async function handleVidyPlaylist(request) {
+  const raw = new URL(request.url).searchParams.get('u') || '';
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return new Response('Invalid URL', { status: 400, headers: CORS });
+  }
+  if (parsed.protocol !== 'https:' || !/\.m3u8(?:\?|$)/i.test(parsed.pathname)) {
+    return new Response('Invalid playlist', { status: 400, headers: CORS });
+  }
+  try {
+    const response = await fetch(parsed.href, { headers: VIDY_HEADERS, signal: AbortSignal.timeout(6000) });
+    if (!response.ok) return new Response('Upstream error', { status: 502, headers: CORS });
+    const origin = new URL(request.url).origin;
+    const lines = (await response.text()).split(/\r?\n/);
+    const rewritten = lines.map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return line;
+      let absolute;
+      try {
+        absolute = new URL(trimmed, parsed.href).href;
+      } catch {
+        return line;
+      }
+      return /\.m3u8(?:\?|$)/i.test(absolute)
+        ? vidyProxyUrl(origin, absolute)
+        : absolute;
+    });
+    return new Response(rewritten.join('\n'), {
+      headers: {
+        'content-type': 'application/vnd.apple.mpegurl',
+        'cache-control': 'public, max-age=30',
+        ...CORS
+      }
+    });
+  } catch {
+    return new Response('Upstream error', { status: 502, headers: CORS });
+  }
+}
+
+async function buildNetprimeStreams(tmdbId, type, season, episode, origin) {
   if (!tmdbId) return [];
   const isSeries = type === 'series';
-  return NETPRIME_SERVERS.map((server) => {
+  const inline = await resolveVidySources(tmdbId, type, season, episode, origin);
+  const embedded = NETPRIME_SERVERS.filter((server) => server.name !== 'VIDEASY').map((server) => {
     let url = isSeries
       ? `${server.tv}${tmdbId}/${season || 1}/${episode || 1}`
       : `${server.movie}${tmdbId}`;
@@ -317,16 +500,17 @@ function buildNetprimeStreams(tmdbId, type, season, episode) {
       externalUrl: url
     };
   });
+  return [...inline, ...embedded];
 }
 
-async function handleStream(id, type) {
+async function handleStream(id, type, origin) {
   if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
   const imdbBase = parsed ? parsed.base : id;
   const { slug, tmdbId } = await resolveIds(imdbBase, type);
   const season = parsed?.season || null;
   const episode = parsed?.episode || null;
-  const netprime = buildNetprimeStreams(tmdbId, type, season, episode);
+  const netprime = await buildNetprimeStreams(tmdbId, type, season, episode, origin);
 
   if (type === 'series') {
     const onlyFlix = slug ? await handleSeriesStream(slug) : { streams: [] };
@@ -385,6 +569,8 @@ export default {
 
     if (rawPath === '/logo.png') return logoResponse();
 
+    if (rawPath === '/vidy/m3u8') return handleVidyPlaylist(request);
+
     const catalogMatch = rawPath.match(/^\/catalog\/([^/]+)\/([^/]+?)(?:\/([^/]+))?\.json$/);
     if (catalogMatch) {
       const type = safeDecode(catalogMatch[1]);
@@ -407,7 +593,7 @@ export default {
       const type = safeDecode(streamMatch[1]);
       const id = safeDecode(streamMatch[2]);
       if (type === null || id === null || !/^(?:[a-z0-9-]+|tt\d{7,8}(?::\d+:\d+)?)$/.test(id)) return json({ error: 'Not found' }, 404);
-      return json(await handleStream(id, type));
+      return json(await handleStream(id, type, new URL(request.url).origin));
     }
 
     return json({ error: 'Not found' }, 404);
