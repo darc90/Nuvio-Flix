@@ -311,15 +311,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.18');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.18');
+  assert.equal(manifest.version, '1.0.19');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.19');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.18');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.19');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -371,6 +371,46 @@ test('series stream uses OnlyFlix native players', async () => {
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD', 'BALANCE . 1080p . HD', 'VIDFAST . 1080p . HD']);
   assert.deepEqual(body.streams.map((s) => s.url), SERIES_PLAYERS.data.players.map((p) => p.url));
   assert.equal(body.streams[0].behaviorHints.notWebReady, true);
+});
+
+
+const LUPIN_PAGE = '<html><body data-player-post-id="979003" data-player-content-type="episode"><select class="season-select" id="seasonSelect"><option value="1">Season 1</option><option value="4" selected="selected">Season 4</option></select><script>const allSeasonsData = {"1":{"1":{"id":978953},"2":{"id":978956}},"4":{"1":{"id":979003}}};</script></body></html>';
+const LUPIN_S1E1 = { success: true, data: { players: [
+  { number: 1, url: 'https://player.vpn84.xyz/embed/tt2531336/s01e01', quality: 'HD 1080p', name: 'Сineby' }
+] } };
+const LUPIN_S1E2 = { success: true, data: { players: [
+  { number: 1, url: 'https://player.vpn84.xyz/embed/tt2531336/s01e02', quality: 'HD 1080p', name: 'Сineby' }
+] } };
+const LUPIN_S4E1 = { success: true, data: { players: [
+  { number: 1, url: 'https://balance.medmedia03.wiki/embed/tv/96677/4/1', quality: 'HD 1080p', name: 'Balance' }
+] } };
+function mockLupinFetch() {
+  return mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io')) return new Response(JSON.stringify({ meta: { id: 'tt2531336', name: 'Lupin', releaseInfo: '2021\u2013' } }), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('/wp-json/wp/v2/tvshows?')) return new Response(JSON.stringify([{ slug: 'lupin', title: { rendered: 'Lupin' }, date: '2021-01-01T00:00:00' }]), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('ofx-players/978953')) return new Response(JSON.stringify(LUPIN_S1E1), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('ofx-players/978956')) return new Response(JSON.stringify(LUPIN_S1E2), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('ofx-players')) return new Response(JSON.stringify(LUPIN_S4E1), { headers: { 'content-type': 'application/json' } });
+    if (url.includes('hdhub.thevolecitor.qzz.io')) return new Response('{"streams":[]}', { headers: { 'content-type': 'application/json' } });
+    return new Response(LUPIN_PAGE, { headers: { 'content-type': 'text/html' } });
+  });
+}
+
+test('series stream defaults to season 1 episode 1 when selected season is a placeholder', async () => {
+  const w = await loadWorker();
+  const urls = mockLupinFetch();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/lupin.json'))).json();
+  assert.equal(urls.includes('https://onlyflix.to/ofx-players/978953?type=episode'), true);
+  assert.equal(urls.includes('https://onlyflix.to/ofx-players/979003?type=episode'), false);
+  assert.equal(body.streams[0].url, 'https://player.vpn84.xyz/embed/tt2531336/s01e01');
+});
+
+test('series stream uses the requested season and episode from an IMDb id', async () => {
+  const w = await loadWorker();
+  const urls = mockLupinFetch();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt2531336:1:2.json'))).json();
+  assert.equal(urls.includes('https://onlyflix.to/ofx-players/978956?type=episode'), true);
+  assert.equal(body.streams[0].url, 'https://player.vpn84.xyz/embed/tt2531336/s01e02');
 });
 
 test('series stream returns no streams when player API fails', async () => {
