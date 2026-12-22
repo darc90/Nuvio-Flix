@@ -311,15 +311,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.20');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.20');
+  assert.equal(manifest.version, '1.0.22');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.22');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.20');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.22');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -726,9 +726,9 @@ test('movie tt stream includes inline VIDEASY and NetPrime embeds after OnlyFlix
   const body = await res.json();
   assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['NetPrime', 'NetPrime']);
   assert.deepEqual(body.streams.slice(0, 2).map((s) => s.title), ['VIDEASY . 1080p . HD', 'VIDEASY . 720p . HD']);
-  assert.equal(body.streams[0].url, 'https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent(m3u8));
+  assert.equal(body.streams[0].url, m3u8);
   assert.equal(body.streams[0].externalUrl, undefined);
-  assert.deepEqual(body.streams.slice(2).map((s) => s.externalUrl), [
+  assert.deepEqual(body.streams.filter((s) => s.externalUrl).map((s) => s.externalUrl), [
     'https://vidcore.io/movie/969681?autoplay=1',
     'https://embedmaster.link/movie/969681',
     'https://cinemaos.in/player/969681',
@@ -759,8 +759,8 @@ test('series tt stream includes inline VIDEASY and NetPrime embeds with season/e
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
   const body = await res.json();
   assert.equal(body.streams[0].name, 'NetPrime');
-  assert.equal(body.streams[0].url, 'https://nuvio-flix.workers.dev/vidy/m3u8?u=' + encodeURIComponent(m3u8));
-  assert.deepEqual(body.streams.slice(2).map((s) => s.externalUrl), [
+  assert.equal(body.streams[0].url, m3u8);
+  assert.deepEqual(body.streams.filter((s) => s.externalUrl).map((s) => s.externalUrl), [
     'https://vidcore.io/tv/1396/1/1?autoplay=1',
     'https://embedmaster.link/tv/1396/1/1',
     'https://cinemaos.in/player/1396/1/1',
