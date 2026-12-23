@@ -120,12 +120,13 @@ test('stream builds four labeled servers from IMDb id', async () => {
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
 });
 
-test('stream detects HLS resolution from playlist for vpn84 only', async () => {
+test('stream filters 4K from HLS playlist and keeps 1080p', async () => {
   const w = await loadWorker();
   mockStreamFetch({ playlist: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160\n4k.m3u8\n' });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[0].title, 'VPN84 • 2160p');
-  assert.equal(body.streams[1].title, 'CDNM.Ink • 1080p');
+  const titles = body.streams.map((s) => s.title);
+  assert.equal(titles.some((x) => /2160p|4K/.test(x)), false);
+  assert.equal(titles.includes('CDNM.Ink • 1080p'), true);
 });
 
 test('stream reads resolution and quality badge from the OnlyFlix page', async () => {
@@ -264,15 +265,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.31');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.31');
+  assert.equal(manifest.version, '1.0.32');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.32');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.31');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.32');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -610,10 +611,10 @@ test('curated stream response deduplicates by server, quality and language', asy
   });
   assert.equal(new Set(keys).size, keys.length);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'Ronin • Auto', 'Cynis • 1080p', 'Kanon • 1080p'
+    'Cynis • 1080p', 'Kanon • 1080p', 'Ronin • Auto'
   ]);
-  assert.equal(body.streams[0].url, 'https://cdn.example/ronin-auto-1.m3u8');
-  assert.equal(body.streams[2].url, 'https://cdn.example/kanon-hindi.m3u8');
+  assert.equal(body.streams[0].url, 'https://cdn.example/cynis-1080-1.m3u8');
+  assert.equal(body.streams[2].url, 'https://cdn.example/ronin-auto-1.m3u8');
 });
 
 test('curated stream response is empty when both OnlyFlix and CinemaOS fail', async () => {
@@ -757,8 +758,8 @@ test('Source 2 interleaves 4Movies, MoveNerds, PurStream and CinemaOS without dr
   assert.deepEqual(body.streams.slice(4).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
   assert.deepEqual(body.streams.map((s) => s.title), [
     'VPN84 • 1080p', 'CDNM.Ink • 1080p', 'NontonGo • 1080p', 'VidFast • 1080p',
-    '4Movies • 720p • Multi-Audio', 'CineJoy Ultra • 1080p • 5.7 Mbps',
-    'Pulse • 1080p', 'Sakura • 1080p'
+    'CineJoy Ultra • 1080p • 5.7 Mbps', 'Pulse • 1080p', 'Sakura • 1080p',
+    '4Movies • 720p • Multi-Audio'
   ]);
   assert.equal(urls.some((u) => u.includes('4movie.in/api/hubcloud')), true);
   assert.equal(urls.some((u) => u.includes('api.movenerds.space/api/stream')), true);
