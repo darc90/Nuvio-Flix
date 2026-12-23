@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.33',
+  version: '1.0.35',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -722,6 +722,7 @@ const RELEASE_QUALITY = [
   ['720p', /\b720p\b/i],
   ['480p', /\b480p\b/i],
   ['CAM', /\b(?:HDCAM|CAM)\b/i],
+  ['HDTC', /\bHDTC\b/i],
   ['HDTS', /\b(?:HDTS|HDSCR|TS)\b/i],
   ['WEB-DL', /\bWEB[-\s]?DL\b/i],
   ['WEBRip', /\bWEBRIP\b/i],
@@ -787,6 +788,7 @@ async function curateStreams(streams, limit = 6) {
     const extra = parts[2] && !/^(HD|SD)$/i.test(parts[2]) ? parts[2] : '';
     if (!quality && /^https:\/\/.*\.m3u8/i.test(stream.url)) quality = await probePlaylistQuality(stream.url);
     if (quality === '4K' || quality === '2160p') continue;
+    if (quality === 'CAM' || quality === 'HDTS' || quality === 'HDTC') continue;
     const key = `${server}|${quality}|${extra}`.toLowerCase();
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);

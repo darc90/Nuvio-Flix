@@ -266,15 +266,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.33');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.33');
+  assert.equal(manifest.version, '1.0.35');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.35');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.33');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.35');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -618,17 +618,18 @@ test('curated stream response deduplicates by server, quality and language', asy
   assert.equal(body.streams[2].url, 'https://cdn.example/ronin-auto-1.m3u8');
 });
 
-test('ported sources expose release tags CAM/HDTS and rank them below 720p', async () => {
+test('ported sources filter CAM/HDTS streams', async () => {
   const w = await loadWorker();
   mockPortedSources({ purstreamSources: [
     { stream_url: 'https://free.finepulfe.xyz/a.m3u8', source_name: 'Alpha | CAM | MULTI' },
     { stream_url: 'https://free.finepulfe.xyz/b.m3u8', source_name: 'Beta | HDTS' },
-    { stream_url: 'https://free.finepulfe.xyz/c.m3u8', source_name: 'Gamma | 1080p' }
+    { stream_url: 'https://free.finepulfe.xyz/c.m3u8', source_name: 'Gamma | 1080p' },
+    { stream_url: 'https://free.finepulfe.xyz/d.m3u8', source_name: 'Delta | HDTC' }
   ]});
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   const titles = body.streams.map((s) => s.title);
-  assert.equal(titles.includes('Beta • HDTS'), true);
-  assert.equal(titles.indexOf('Gamma • 1080p') < titles.indexOf('Beta • HDTS'), true);
+  assert.equal(titles.includes('Gamma • 1080p'), true);
+  assert.equal(titles.some((x) => / • (CAM|HDTS|HDTC)$/.test(x)), false);
   assert.equal(w.detectQuality('Movie.2024.2160p.WEB-DL.x264-GROUP'), '2160p');
   assert.equal(w.detectQuality('Movie.2024.1080p.BluRay.x264-GROUP'), '1080p');
   assert.equal(w.detectQuality('Movie.2024.CAM.x264-GROUP'), 'CAM');
