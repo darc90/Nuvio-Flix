@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.30',
+  version: '1.0.31',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -255,7 +255,7 @@ async function handleSeriesStream(id, season, episode) {
     .filter((entry) => entry.target);
   return {
     streams: resolved.map(({ player, target }) => {
-      const label = `${playerHostLabel(player.url)} . ${parsePlayerQuality(player.quality).resolution} . ${parsePlayerQuality(player.quality).quality}`;
+      const label = `${playerHostLabel(player.url)}${LABEL_SEP}${parsePlayerQuality(player.quality).resolution}`;
       return {
         name: SOURCE_ONE,
         title: label,
@@ -530,8 +530,10 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
       if (seen.has(s.url)) continue;
       seen.add(s.url);
       const server = displayServerName(cleanHdHubText(s.server || 'CinemaOS'));
-      const quality = String(s.quality || '').match(/\d{3,4}p/i)?.[0];
-      const label = `${server}${quality ? ` . ${quality}` : ''} . HD`;
+      let quality = String(s.quality || '').match(/\d{3,4}p/i)?.[0] || '';
+      if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(s.url)) quality = await probePlaylistQuality(s.url);
+      if (!quality) quality = inferQuality(s.url) || 'Auto';
+      const label = `${server}${quality ? LABEL_SEP + quality : ''}`;
       streams.push({
         name: SOURCE_TWO,
         title: label,
@@ -548,11 +550,35 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
 }
 
 const SOURCE_TIMEOUT = 8000;
-const SOURCE_LANGUAGES = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', multi: 'Multi' };
-function sourceLabel(server, quality, language) {
+const LABEL_SEP = ' • ';
+
+function cleanExtra(value) {
+  return String(value || '')
+    .replace(/\s*·\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/^[\s,]+|[\s,]+$/g, '');
+}
+
+function extraInfo(name) {
+  let s = String(name || '');
+  s = s.replace(/\[(?:4K UHD|UHD|FHD|4K|2160p|1080p|720p|480p|English|Hindi|Tamil|Telugu|Multi|Original \(OST\))\]/gi, '');
+  s = s.replace(/\b(?:4K|2160p|1080p|720p|480p)\b/gi, '');
+  s = s.replace(/\b(?:English|Hindi|Tamil|Telugu)\b/gi, '');
+  s = s.replace(/Original \(OST\)/gi, '');
+  s = s.replace(/\bMulti(?!\s*-?\s*Audio)\b/gi, '');
+  return cleanExtra(s);
+}
+
+function qualityExtra(quality) {
+  const m = String(quality || '').match(/\(([^)]*(?:Mbps|AAC|AC3|DTS)[^)]*)\)/i);
+  return cleanExtra(m?.[1] || '');
+}
+
+function sourceLabel(server, quality, extra) {
   const clean = displayServerName(server);
   if (!clean) return '';
-  return [clean, quality || '', language || ''].filter(Boolean).join(' . ');
+  return [clean, quality || '', cleanExtra(extra)].filter(Boolean).join(LABEL_SEP);
 }
 function sourceStream(label, url) {
   return { name: SOURCE_TWO, title: label, description: label, url, behaviorHints: { notWebReady: false } };
@@ -575,9 +601,10 @@ async function fetch4MoviesStreams(tmdbId, type, season, episode) {
     for (const entry of entries) {
       const url = String(entry?.rawUrl || '');
       if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
-      const quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
-      const language = String(entry.languageName || '').match(/\b(English|Hindi|Tamil|Telugu|Multi|Original \(OST\))\b/i)?.[0] || '';
-      const label = sourceLabel('4MOVIES', quality, language === 'Original (OST)' ? 'OST' : language);
+      let quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(url)) quality = await probePlaylistQuality(url);
+      if (!quality) quality = inferQuality(url);
+      const label = sourceLabel('4MOVIES', quality, extraInfo(entry.name));
       if (!label) continue;
       seen.add(url);
       streams.push(sourceStream(label, url));
@@ -608,10 +635,11 @@ async function fetchMoveNerdsStreams(tmdbId, type, season, episode) {
       let raw = url;
       try { raw = decodeURIComponent(new URL(url).searchParams.get('url') || url); } catch {}
       if (/planetaryodyssey\.xyz/i.test(raw)) continue;
-      const server = String(entry.name || '').split(/[•(]/)[0].trim();
-      const quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
-      const language = SOURCE_LANGUAGES[String(entry.language || '').toLowerCase()] || '';
-      const label = sourceLabel(server, quality, language);
+      const server = String(entry.name || '').split(/[•(]/)[0].replace(/\s+[-(]\s*(?:HLS|Direct)\s*\)?$/i, '').trim();
+      let quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(url)) quality = await probePlaylistQuality(url);
+      if (!quality) quality = inferQuality(url);
+      const label = sourceLabel(server, quality, qualityExtra(entry.quality));
       if (!label) continue;
       seen.add(url);
       streams.push(sourceStream(label, url));
@@ -645,19 +673,15 @@ async function fetchPurStreamStreams(tmdbId, type, season, episode, title) {
     for (const source of sources) {
       const url = String(source?.stream_url || '');
       if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
-      let [server, qualityRaw, languageRaw] = String(source.source_name || '').split('|').map((p) => p.trim());
+      let [server, qualityRaw] = String(source.source_name || '').split('|').map((p) => p.trim());
       if (/^source\s*\d+$/i.test(server || '')) {
         let host = '';
         try { host = new URL(url).hostname.toLowerCase(); } catch {}
         server = /finepulfe\.xyz/i.test(host) ? 'Pulse' : 'PurStream';
       }
       let quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
-      if (!quality) {
-        const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
-        quality = /\/(?:4k|2160)[_\/]/.test(path) || /2160/.test(path) ? '2160p' : '1080p';
-      }
-      const language = String(languageRaw || '').match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[0] || '';
-      const label = sourceLabel(server || 'PurStream', quality, language);
+      if (!quality) quality = inferQuality(url) || '1080p';
+      const label = sourceLabel(server || 'PurStream', quality, '');
       if (!label) continue;
       seen.add(url);
       streams.push(sourceStream(label, url));
@@ -690,6 +714,13 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, imdbId, title
 const QUALITY_CACHE = new Map();
 const RESOLUTION_RE = /#EXT-X-STREAM-INF:[^\n]*?RESOLUTION=(\d{2,4})x(\d{2,4})/gi;
 
+function inferQuality(url) {
+  const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
+  if (/\/(?:4k|2160)[_\/]/.test(path) || /2160/.test(path)) return '2160p';
+  if (/720p/.test(path)) return '720p';
+  if (/480p/.test(path)) return '480p';
+  return '';
+}
 async function probePlaylistQuality(url) {
   if (QUALITY_CACHE.has(url)) return QUALITY_CACHE.get(url);
   let quality = '';
@@ -719,24 +750,24 @@ async function curateStreams(streams, limit = 6) {
     if (seenUrls.has(stream.url)) continue;
     const raw = String(stream.title || '');
     if (/VIDEASY|HDHub/i.test(raw)) continue;
-    const segment = raw.split(' . ').map((part) => part.trim()).filter(Boolean)[0] || '';
+    const parts = raw.split(LABEL_SEP).map((part) => part.trim()).filter(Boolean);
+    const segment = parts[0] || '';
     const dash = segment.split(/\s+-\s+/);
     const server = dash.length > 1 && /\b(4K|2160p|1080p|720p|480p|Auto|HD|SD|Hindi|English|Tamil|Telugu|Multi)\b/i.test(dash.slice(1).join(' - '))
       ? dash[0].trim()
       : segment;
     if (!server) continue;
-    const rawQuality = raw.match(/\b(4K|2160p|1080p|720p|480p|Auto)\b/i)?.[1];
+    const rawQuality = raw.match(/\b(4K|2160p|1080p|720p|480p|Auto)\b/i)?.[0];
     let quality = rawQuality
       ? (rawQuality.toLowerCase() === '4k' ? '4K' : rawQuality.toLowerCase() === 'auto' ? 'Auto' : rawQuality.toLowerCase())
       : '';
-    const rawLanguage = raw.match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[1];
-    const language = rawLanguage ? rawLanguage[0].toUpperCase() + rawLanguage.slice(1).toLowerCase() : '';
+    const extra = parts[2] && !/^(HD|SD)$/i.test(parts[2]) ? parts[2] : '';
     if (!quality && /^https:\/\/.*\.m3u8/i.test(stream.url)) quality = await probePlaylistQuality(stream.url);
-    const key = `${server}|${quality}|${language}`.toLowerCase();
+    const key = `${server}|${quality}|${extra}`.toLowerCase();
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     seenUrls.add(stream.url);
-    const label = [server, quality, language].filter(Boolean).join(' . ');
+    const label = [server, quality, extra].filter(Boolean).join(LABEL_SEP);
     curated.push({ ...stream, title: label, description: label });
     if (curated.length >= limit) break;
   }
@@ -773,7 +804,7 @@ async function fetchSourceOneStreams(id, type, season, episode, slug) {
     { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
   ];
   return servers.map((server) => {
-    const label = `${displayServerName(server.host)} . ${server.resolution} . ${quality}`;
+    const label = `${displayServerName(server.host)}${LABEL_SEP}${server.resolution}`;
     return {
       name: SOURCE_ONE,
       title: label,
@@ -809,33 +840,6 @@ export default {
     if (rawPath === '/manifest.json') return json({ ...MANIFEST, logo: new URL(`/logo.png?v=${MANIFEST.version}`, request.url).href });
 
     if (rawPath === '/logo.png') return logoResponse();
-
-if (rawPath === '/debug-scrape') {
-      const hmac = async (key, msg) => {
-        const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-        return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)))).map(b => b.toString(16).padStart(2, '0')).join('');
-      };
-      const secret = await hmac('d3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3', await hmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', 'tmdbId:96677|imdbId:tt2531336|seasonId:1|episodeId:1'));
-      const params = { type: 'tv', tmdbId: '96677', imdbId: 'tt2531336', seasonId: '1', episodeId: '1', t: 'Lupin', ry: '2021', secret, _st: "1798004756.c4e7cc417da4cbf8a5194e7fb1df9cde592bd3bfbf678343039679449960a336", scraper: 'vf' };
-      const r = await fetch('https://cinemaos.in/api/relay/scrape?' + new URLSearchParams(params), { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/player/96677/1/1' } });
-      const j = await r.json();
-      const d = j.data;
-      if (!d?.salt || !d?.mao || !d?.cin) return json({ status: r.status, keys: Object.keys(j), dkeys: d && Object.keys(d) });
-      try {
-      const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
-      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
-      const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: hex(d.salt), iterations: 100000, hash: 'SHA-256' }, key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(d.cin), tag: hex(d.mao) }, aes, hex(d.encrypted));
-      const parsed = JSON.parse(new TextDecoder().decode(plain));
-      const srcs = Object.values(parsed.sources || {});
-      const checks = [];
-      for (const s of srcs.slice(0, 3)) {
-        try { const sr = await fetch(s.url, { headers: { 'User-Agent': BROWSER_UA, Origin: 'https://cinemaos.in', Referer: 'https://cinemaos.in/' }, signal: AbortSignal.timeout(5000) }); checks.push(s.server + ':' + sr.status + ':' + (await sr.text()).startsWith('#EXTM3U')); }
-        catch (e) { checks.push(s.server + ':ERR:' + e.message); }
-      }
-      return json({ status: r.status, count: srcs.length, checks, first: srcs[0]?.url?.slice(0, 90) });
-      } catch (e) { return json({ error: String(e), dkeys: Object.keys(d) }); }
-    }
 
     if (rawPath === '/vidy/m3u8') return handleVidyPlaylist(request);
 
