@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.32',
+  version: '1.0.33',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -530,7 +530,7 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
       if (seen.has(s.url)) continue;
       seen.add(s.url);
       const server = displayServerName(cleanHdHubText(s.server || 'CinemaOS'));
-      let quality = String(s.quality || '').match(/\d{3,4}p/i)?.[0] || '';
+      let quality = detectQuality(s.quality) || String(s.quality || '').match(/\d{3,4}p/i)?.[0] || '';
       if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(s.url)) quality = await probePlaylistQuality(s.url);
       if (!quality) quality = inferQuality(s.url) || 'Auto';
       const label = `${server}${quality ? LABEL_SEP + quality : ''}`;
@@ -601,7 +601,7 @@ async function fetch4MoviesStreams(tmdbId, type, season, episode) {
     for (const entry of entries) {
       const url = String(entry?.rawUrl || '');
       if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
-      let quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      let quality = detectQuality(entry.quality) || detectQuality(entry.name) || String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
       if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(url)) quality = await probePlaylistQuality(url);
       if (!quality) quality = inferQuality(url);
       const label = sourceLabel('4MOVIES', quality, extraInfo(entry.name));
@@ -636,7 +636,7 @@ async function fetchMoveNerdsStreams(tmdbId, type, season, episode) {
       try { raw = decodeURIComponent(new URL(url).searchParams.get('url') || url); } catch {}
       if (/planetaryodyssey\.xyz/i.test(raw)) continue;
       const server = String(entry.name || '').split(/[•(]/)[0].replace(/\s+[-(]\s*(?:HLS|Direct)\s*\)?$/i, '').trim();
-      let quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      let quality = detectQuality(entry.quality) || detectQuality(entry.name) || String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
       if (!quality && /^https:\/\/.*\.m3u8(?:\?|$)/i.test(url)) quality = await probePlaylistQuality(url);
       if (!quality) quality = inferQuality(url);
       const label = sourceLabel(server, quality, qualityExtra(entry.quality));
@@ -679,7 +679,7 @@ async function fetchPurStreamStreams(tmdbId, type, season, episode, title) {
         try { host = new URL(url).hostname.toLowerCase(); } catch {}
         server = /finepulfe\.xyz/i.test(host) ? 'Pulse' : 'PurStream';
       }
-      let quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      let quality = detectQuality(qualityRaw) || detectQuality(source.source_name) || String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
       if (!quality) quality = inferQuality(url) || '1080p';
       const label = sourceLabel(server || 'PurStream', quality, '');
       if (!label) continue;
@@ -714,6 +714,27 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, imdbId, title
 const QUALITY_CACHE = new Map();
 const RESOLUTION_RE = /#EXT-X-STREAM-INF:[^\n]*?RESOLUTION=(\d{2,4})x(\d{2,4})/gi;
 
+const RELEASE_QUALITY = [
+  ['4K', /\b4k\b/i],
+  ['2160p', /\b2160p\b/i],
+  ['1440p', /\b1440p\b/i],
+  ['1080p', /\b1080p\b/i],
+  ['720p', /\b720p\b/i],
+  ['480p', /\b480p\b/i],
+  ['CAM', /\b(?:HDCAM|CAM)\b/i],
+  ['HDTS', /\b(?:HDTS|HDSCR|TS)\b/i],
+  ['WEB-DL', /\bWEB[-\s]?DL\b/i],
+  ['WEBRip', /\bWEBRIP\b/i],
+  ['BluRay', /\b(?:BLURAY|BDRIP|BD-RIP)\b/i]
+];
+
+function detectQuality(...parts) {
+  const text = parts.filter((part) => part != null && String(part).trim())
+    .map((part) => String(part)).join(' ');
+  for (const [label, re] of RELEASE_QUALITY) if (re.test(text)) return label;
+  return '';
+}
+
 function inferQuality(url) {
   const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
   if (/\/(?:4k|2160)[_\/]/.test(path) || /2160/.test(path)) return '2160p';
@@ -741,7 +762,7 @@ async function probePlaylistQuality(url) {
   return quality;
 }
 
-const QUALITY_RANK = { '1080p': 0, '720p': 1, '480p': 2, Auto: 3, '': 4 };
+const QUALITY_RANK = { '1080p': 0, '720p': 1, '480p': 2, BluRay: 3, 'WEB-DL': 4, WEBRip: 5, HDTS: 6, CAM: 7, Auto: 8, '': 9 };
 
 async function curateStreams(streams, limit = 6) {
   const seenKeys = new Set();
@@ -762,7 +783,7 @@ async function curateStreams(streams, limit = 6) {
     const rawQuality = raw.match(/\b(4K|2160p|1080p|720p|480p|Auto)\b/i)?.[0];
     let quality = rawQuality
       ? (rawQuality.toLowerCase() === '4k' ? '4K' : rawQuality.toLowerCase() === 'auto' ? 'Auto' : rawQuality.toLowerCase())
-      : '';
+      : (parts[1] ? detectQuality(parts[1]) : '');
     const extra = parts[2] && !/^(HD|SD)$/i.test(parts[2]) ? parts[2] : '';
     if (!quality && /^https:\/\/.*\.m3u8/i.test(stream.url)) quality = await probePlaylistQuality(stream.url);
     if (quality === '4K' || quality === '2160p') continue;
@@ -833,6 +854,8 @@ async function handleStream(id, type, origin) {
   const sourceTwo = await curateStreams(sourceTwoRaw, 4);
   return { streams: await curateStreams([...sourceOne, ...sourceTwo], 8) };
 }
+
+export { detectQuality };
 
 export default {
   async fetch(request) {
