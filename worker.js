@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.24',
+  version: '1.0.25',
   name: 'Nuvio Flix',
   description: 'Streams from OnlyFlix and NetPrime using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -272,9 +272,9 @@ async function resolveIds(id, type) {
     const response = await fetch(`https://onlyflix.to/wp-json/wp/v2/${endpoint}?search=${encodeURIComponent(title)}&orderby=relevance&per_page=100&_fields=slug,title,date`, { headers: { 'User-Agent': BROWSER_UA } });
     posts = await response.json();
   } catch {
-    return { slug: null, tmdbId };
+    return { slug: null, tmdbId, title, year };
   }
-  if (!Array.isArray(posts)) return { slug: null, tmdbId };
+  if (!Array.isArray(posts)) return { slug: null, tmdbId, title, year };
 
   const wanted = normalizeTitle(title);
   const match = posts.find((post) =>
@@ -513,9 +513,128 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
   }
 }
 
+const SOURCE_TIMEOUT = 8000;
+const SOURCE_LANGUAGES = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', multi: 'Multi' };
+function sourceLabel(server, quality, language) {
+  const clean = cleanHdHubText(server).replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!clean) return '';
+  return [clean, quality || '', language || ''].filter(Boolean).join(' . ');
+}
+function sourceStream(label, url) {
+  return { name: 'NetPrime', title: label, description: label, url, behaviorHints: { notWebReady: false } };
+}
+async function fetchJsonSafe(url, headers = { 'User-Agent': BROWSER_UA }) {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(SOURCE_TIMEOUT) });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function fetch4MoviesStreams(tmdbId, type, season, episode) {
+  try {
+    const isSeries = type === 'series';
+    const params = new URLSearchParams({ tmdb: String(tmdbId), type: isSeries ? 'tv' : 'movie' });
+    if (isSeries) { params.set('season', String(season || 1)); params.set('episode', String(episode || 1)); }
+    const payload = await fetchJsonSafe(`https://4movie.in/api/hubcloud?${params}`);
+    const entries = Array.isArray(payload?.streams) ? payload.streams : [];
+    const seen = new Set();
+    const streams = [];
+    for (const entry of entries) {
+      const url = String(entry?.rawUrl || '');
+      if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
+      const quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      const language = String(entry.languageName || '').match(/\b(English|Hindi|Tamil|Telugu|Multi|Original \(OST\))\b/i)?.[0] || '';
+      const label = sourceLabel('4MOVIES', quality, language === 'Original (OST)' ? 'OST' : language);
+      if (!label) continue;
+      seen.add(url);
+      streams.push(sourceStream(label, url));
+      if (streams.length >= 6) break;
+    }
+    return streams;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchMoveNerdsStreams(tmdbId, type, season, episode) {
+  try {
+    const isSeries = type === 'series';
+    const params = new URLSearchParams({ tmdbId: String(tmdbId), type: isSeries ? 'tv' : 'movie' });
+    if (isSeries) { params.set('season', String(season || 1)); params.set('episode', String(episode || 1)); }
+    const payload = await fetchJsonSafe(`https://api.movenerds.space/api/stream?${params}`);
+    if (!payload?.success) return [];
+    const entries = [
+      ...(Array.isArray(payload.primarySources) ? payload.primarySources : []),
+      ...Object.values(payload.allProviders || {}).flat()
+    ];
+    const seen = new Set();
+    const streams = [];
+    for (const entry of entries) {
+      const url = String(entry?.url || '');
+      if (!/^https:\/\//.test(url) || seen.has(url)) continue;
+      let raw = url;
+      try { raw = decodeURIComponent(new URL(url).searchParams.get('url') || url); } catch {}
+      if (/planetaryodyssey\.xyz/i.test(raw)) continue;
+      const server = String(entry.name || '').split(/[•(]/)[0].trim();
+      const quality = String(entry.quality || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      const language = SOURCE_LANGUAGES[String(entry.language || '').toLowerCase()] || '';
+      const label = sourceLabel(server, quality, language);
+      if (!label) continue;
+      seen.add(url);
+      streams.push(sourceStream(label, url));
+      if (streams.length >= 6) break;
+    }
+    return streams;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPurStreamStreams(tmdbId, type, season, episode, title) {
+  if (!title) return [];
+  try {
+    const isSeries = type === 'series';
+    const search = await fetchJsonSafe(`https://api.purstream.ad/api/v1/search-bar/search/${encodeURIComponent(title)}`);
+    const candidates = Object.values(search?.data?.items || {}).flatMap((group) => Array.isArray(group?.items) ? group.items : []);
+    const wanted = normalizeTitle(title);
+    const wantedType = isSeries ? 'tv' : 'movie';
+    const item = candidates.find((c) => String(c.type) === wantedType && normalizeTitle(c.title) === wanted)
+      || candidates.find((c) => String(c.type) === wantedType);
+    if (!item?.id) return [];
+    const endpoint = isSeries
+      ? `https://api.purstream.ad/api/v1/stream/${item.id}/episode?season=${season || 1}&episode=${episode || 1}`
+      : `https://api.purstream.ad/api/v1/stream/${item.id}`;
+    const payload = await fetchJsonSafe(endpoint);
+    const sources = payload?.data?.items?.sources;
+    if (!Array.isArray(sources)) return [];
+    const seen = new Set();
+    const streams = [];
+    for (const source of sources) {
+      const url = String(source?.stream_url || '');
+      if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
+      const [server, qualityRaw, languageRaw] = String(source.source_name || '').split('|').map((p) => p.trim());
+      const quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      const language = String(languageRaw || '').match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[0] || '';
+      const label = sourceLabel(server || 'PurStream', quality, language);
+      if (!label) continue;
+      seen.add(url);
+      streams.push(sourceStream(label, url));
+      if (streams.length >= 6) break;
+    }
+    return streams;
+  } catch {
+    return [];
+  }
+}
+
 async function buildNetprimeStreams(tmdbId, type, season, episode, imdbId, title, year) {
   if (!tmdbId) return [];
-  return scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year);
+  const [fourMovies, moveNerds, purStream, cinemaos] = await Promise.all([
+    fetch4MoviesStreams(tmdbId, type, season, episode),
+    fetchMoveNerdsStreams(tmdbId, type, season, episode),
+    fetchPurStreamStreams(tmdbId, type, season, episode, title),
+    scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year)
+  ]);
+  return [...fourMovies, ...moveNerds, ...purStream, ...cinemaos];
 }
 
 function curateStreams(streams, limit = 6) {

@@ -264,15 +264,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.24');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.24');
+  assert.equal(manifest.version, '1.0.25');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.25');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.24');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.25');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -638,4 +638,103 @@ test('curated stream response caps at six rows and preserves OnlyFlix priority',
     'VPN84 . 1080p', 'CDNM.INK . 1080p', 'NONTONGO . 1080p', 'VIDFAST . 1080p',
     'Server0 . 1080p', 'Server1 . 1080p'
   ]);
+});
+
+function mockPortedSources(extra = {}) {
+  return mockFetch((url, init) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt1234567.json')) {
+      return jsonResponse({ meta: { moviedb_id: 27205, name: 'Inception', releaseInfo: '2010' } });
+    }
+    if (url.includes('v3-cinemeta.strem.io/meta/series/tt0903747.json')) {
+      return jsonResponse({ meta: { moviedb_id: 1396, name: 'Breaking Bad', releaseInfo: '2008' } });
+    }
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) {
+      if (extra.noOnlyFlix) return jsonResponse([]);
+      return jsonResponse([{ slug: 'inception', title: { rendered: 'Inception' }, date: '2010-07-16T00:00:00' }]);
+    }
+    if (url.includes('onlyflix.to/inception/')) {
+      return new Response('<html><head><meta name="description" content="Watch online on OnlyFlix in HD 1080p." /></head><body>tt1234567</body></html>', { headers: { 'content-type': 'text/html' } });
+    }
+    if (url.includes('v.vpn84.xyz/tt1234567/index.m3u8')) return new Response(PLAYLIST, { headers: { 'content-type': 'application/x-mpegURL' } });
+    if (url.includes('4movie.in/api/hubcloud')) {
+      return jsonResponse({ ok: true, streams: [{
+        id: 'a', name: 'Multi-Audio [English] · 720p', languageName: 'English', quality: '720p',
+        url: 'https://proxy.example/hls-proxy?url=abc', rawUrl: 'https://img1.hscow.com/hls/720/index.m3u8?sig=1', type: 'hls'
+      }] });
+    }
+    if (url.includes('api.movenerds.space/api/stream')) {
+      return jsonResponse({ success: true, primarySources: [
+        { name: 'CineJoy Ultra • Nebula (1080p)', quality: '1080p', language: 'en', url: 'https://api.movenerds.space/api/proxy/master.m3u8?url=' + encodeURIComponent('https://nebula.example/1080p.m3u8') },
+        { name: 'VidRock • Nova (1080p)', quality: '1080p', language: 'en', url: 'https://api.movenerds.space/api/proxy/master.m3u8?url=' + encodeURIComponent('https://planetaryodyssey.xyz/movie/index.m3u8') }
+      ], allProviders: {} });
+    }
+    if (url.includes('api.purstream.ad/api/v1/search-bar/search/')) {
+      return jsonResponse({ type: 'success', data: { items: { movies: { items: [
+        { id: 2458, type: 'movie', title: 'Inception' },
+        { id: 3852, type: 'tv', title: 'Breaking Bad' }
+      ] } } } });
+    }
+    if (url.includes('api.purstream.ad/api/v1/stream/')) {
+      return jsonResponse({ type: 'success', data: { items: { sources: [
+        { stream_url: 'https://free.finepulfe.xyz/movies/master.m3u8', source_name: 'pulse | 1080p | MULTI', format: 'm3u8' }
+      ] } } });
+    }
+    if (extra.handler) return extra.handler(url, init);
+    return baseCinemaOsMock(url);
+  });
+}
+
+test('4Movies uses rawUrl direct HLS and omits proxy url', async () => {
+  const w = await loadWorker();
+  const urls = mockPortedSources();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.some((u) => u.includes('4movie.in/api/hubcloud') && u.includes('tmdb=27205') && u.includes('type=movie')), true);
+  const s = body.streams.find((x) => x.title.includes('4MOVIES'));
+  assert.equal(s?.name, 'NetPrime');
+  assert.equal(s?.url, 'https://img1.hscow.com/hls/720/index.m3u8?sig=1');
+  assert.equal(s?.title, '4MOVIES . 720p . English');
+  assert.equal(s?.externalUrl, undefined);
+  assert.deepEqual(s?.behaviorHints, { notWebReady: false });
+});
+
+test('MoveNerds uses proxy url and skips planetaryodyssey provider', async () => {
+  const w = await loadWorker();
+  const urls = mockPortedSources();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.some((u) => u.includes('api.movenerds.space/api/stream') && u.includes('tmdbId=27205') && u.includes('type=movie')), true);
+  const s = body.streams.find((x) => x.title.includes('CINEJOY'));
+  assert.equal(s?.name, 'NetPrime');
+  assert.equal(s?.url, 'https://api.movenerds.space/api/proxy/master.m3u8?url=' + encodeURIComponent('https://nebula.example/1080p.m3u8'));
+  assert.equal(s?.title, 'CINEJOY ULTRA . 1080p . English');
+  assert.equal(body.streams.some((x) => /planetaryodyssey/i.test(x.title)), false);
+});
+
+test('PurStream resolves movie and series stream endpoints from search id', async () => {
+  const w = await loadWorker();
+  const urls = mockPortedSources({ noOnlyFlix: true });
+  const movieBody = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(urls.some((u) => u.includes('api.purstream.ad/api/v1/search-bar/search/Inception')), true);
+  assert.equal(urls.some((u) => u.includes('api.purstream.ad/api/v1/stream/2458') && !u.includes('/episode')), true);
+  const s = movieBody.streams.find((x) => x.title.includes('PULSE'));
+  assert.equal(s?.url, 'https://free.finepulfe.xyz/movies/master.m3u8');
+  assert.equal(s?.title, 'PULSE . 1080p . Multi');
+
+  const seriesUrls = mockPortedSources({ noOnlyFlix: true });
+  await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
+  assert.equal(seriesUrls.some((u) => u.includes('api.movenerds.space/api/stream') && u.includes('tmdbId=1396') && u.includes('type=tv') && u.includes('season=1') && u.includes('episode=1')), true);
+  assert.equal(seriesUrls.some((u) => u.includes('api.purstream.ad/api/v1/stream/3852/episode') && u.includes('season=1') && u.includes('episode=1')), true);
+});
+
+test('ported sources pass through curateStreams with OnlyFlix priority and six-row cap', async () => {
+  const w = await loadWorker();
+  const urls = mockPortedSources();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(body.streams.length, 6);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  assert.equal(body.streams.slice(4).every((s) => s.name === 'NetPrime'), true);
+  assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
+  assert.equal(body.streams.every((s) => !/\. (HD|SD)$|VIDEASY|HDHub/.test(s.title)), true);
+  assert.equal(body.streams.every((s) => s.title === s.description), true);
+  assert.equal(body.streams.some((s) => /4MOVIES|CINEJOY|PULSE/.test(s.title)), true);
+  assert.equal(urls.some((u) => u.includes('hdhub') || u.includes('api.wecollege.net')), false);
 });
