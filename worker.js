@@ -186,14 +186,14 @@ async function resolveSeriesPlayer(player) {
           'User-Agent': BROWSER_UA
         },
         body: JSON.stringify({ type: 'r2', id: `${tt}/s${s.toLowerCase()}e${e}`, season: Number(s), episode: Number(e), index: 0 }),
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(3000)
       });
       if (!res.ok) return null;
       const data = await res.json();
       if (!data?.ok || data.format !== 'hls' || !/^https:\/\//.test(data.url || '')) return null;
       const check = await fetch(data.url, {
         headers: { 'User-Agent': BROWSER_UA, referer: 'https://player.vpn84.xyz/' },
-        signal: AbortSignal.timeout(4000)
+        signal: AbortSignal.timeout(2500)
       });
       if (!check.ok || !(await check.text()).startsWith('#EXTM3U')) return null;
       return { url: data.url, notWebReady: false };
@@ -279,7 +279,7 @@ async function resolveIds(id, type) {
   const tmdbId = rawTmdb == null ? null : (String(rawTmdb).match(/^(\d+)$/)?.[1] || null);
   const title = decodeEntities(meta?.name || '').replace(/<[^>]*>/g, '').trim();
   const year = String(meta?.releaseInfo || '').match(/\d{4}/)?.[0];
-  if (!title || !year) return { slug: null, tmdbId };
+  if (!title || !year) return { slug: null, tmdbId, title, year };
 
   const endpoint = type === 'series' ? 'tvshows' : 'posts';
   let posts;
@@ -294,7 +294,7 @@ async function resolveIds(id, type) {
   const wanted = normalizeTitle(title);
   const match = posts.find((post) =>
     normalizeTitle(post.title?.rendered) === wanted && post.date?.slice(0, 4) === year);
-  return { slug: match?.slug || null, tmdbId };
+  return { slug: match?.slug || null, tmdbId, title, year };
 }
 
 function cleanHdHubText(text) {
@@ -558,63 +558,108 @@ async function handleVidyPlaylist(request) {
   }
 }
 
-async function scrapeCinemaOS(tmdbId, type, season, episode) {
+async function cinemaosHmac(key, msg) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg))))
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function cinemaosDecrypt(data) {
+  const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
+  const aes = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: hex(data.salt), iterations: 100000, hash: 'SHA-256' },
+    key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const ct = hex(data.encrypted);
+  const tag = hex(data.mao);
+  const combined = new Uint8Array(ct.length + tag.length);
+  combined.set(ct);
+  combined.set(tag, ct.length);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(data.cin) }, aes, combined);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year) {
+  if (!tmdbId) return [];
+  const isSeries = type === 'series';
+  const playerUrl = isSeries
+    ? `https://cinemaos.in/player/${tmdbId}/${season || 1}/${episode || 1}`
+    : `https://cinemaos.in/player/${tmdbId}`;
+  const headers = {
+    'User-Agent': BROWSER_UA,
+    'Origin': 'https://cinemaos.in',
+    'Referer': playerUrl
+  };
   try {
-    const playerUrl = `https://cinemaos.in/player/${tmdbId}/${type === 'series' ? `${season}/${episode}` : ''}`;
-    const html = await (await fetch(playerUrl, { headers: { 'User-Agent': BROWSER_UA } })).text();
+    const html = await (await fetch(playerUrl, { headers, signal: AbortSignal.timeout(5000) })).text();
     const tokenIdx = html.indexOf('scrapeToken');
     if (tokenIdx < 0) return [];
-    const st = html.match(/scrapeToken\\\\":\\\\"([^"\\\\]+)/)?.[1] || html.match(/scrapeToken":"([^"]+)/)?.[1];
+    const st = html.slice(tokenIdx + 'scrapeToken'.length).match(/[A-Za-z0-9._]{20,}/)?.[0];
     if (!st) return [];
 
-    const hmac = async (key, msg) => {
-      const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)))).map(b => b.toString(16).padStart(2, '0')).join('');
+    const params = {
+      type: isSeries ? 'tv' : 'movie',
+      tmdbId: String(tmdbId),
+      t: title || '',
+      ry: year || ''
     };
+    const info = [];
+    if (params.tmdbId) info.push(`tmdbId:${params.tmdbId}`);
+    if (imdbId) { params.imdbId = imdbId; info.push(`imdbId:${imdbId}`); }
+    if (isSeries) {
+      params.seasonId = String(season || 1);
+      params.episodeId = String(episode || 1);
+      info.push(`seasonId:${params.seasonId}`);
+      info.push(`episodeId:${params.episodeId}`);
+    }
+    const secret = await cinemaosHmac(
+      'd3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3',
+      await cinemaosHmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', info.join('|'))
+    );
 
-    const info = `tmdbId:${tmdbId}|imdbId:|seasonId:${season || ''}|episodeId:${episode || ''}`;
-    const secret = await hmac('d3f8a5b2c9e6d1f7a4b8c5e2d9f3a6b1c7e4d8f2a9b5c3e7d4f1a8b6c2e9d5f3', await hmac('a7f3b9c2e8d4f1a6b5c9e2d7f4a8b3c6e1d9f7a4b2c8e5d3f9a6b4c1e7d2f8a5', info));
-
-    const params = new URLSearchParams({ type: type === 'series' ? 'tv' : 'movie', tmdbId, seasonId: String(season || ''), episodeId: String(episode || ''), secret, _st: st, scraper: 'vf' });
-    const res = await fetch('https://cinemaos.in/api/relay/scrape?' + params, {
-      headers: { 'User-Agent': BROWSER_UA, 'Origin': 'https://cinemaos.in', 'Referer': playerUrl }
-    });
-    if (!res.ok) return [];
-
-    const j = await res.json();
-    const d = j.data;
-    if (!d?.salt || !d?.mao || !d?.cin || !d?.encrypted) return [];
-
-    const hex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
-    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('a1b2c3d4e4f6477658455678901477567890abcdef1234567890abcdef123456'), 'PBKDF2', false, ['deriveKey']);
-    const aes = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: hex(d.salt), iterations: 100000, hash: 'SHA-256' }, key, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-
-    const ct = hex(d.encrypted);
-    const tag = hex(d.mao);
-    const combined = new Uint8Array(ct.length + tag.length);
-    combined.set(ct);
-    combined.set(tag, ct.length);
-
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: hex(d.cin) }, aes, combined);
-    const parsed = JSON.parse(new TextDecoder().decode(plain));
-    const srcs = Object.values(parsed.sources || {});
-
-    return srcs.filter((s) => s.url && s.type === 'hls').map((s) => ({
-      name: 'NetPrime',
-      title: `${s.server} . ${s.quality || 'Auto'} . HD`,
-      description: `${s.server} . ${s.quality || 'Auto'} . HD`,
-      url: s.url,
-      behaviorHints: { notWebReady: false }
+    const scrapers = await Promise.all(['vf', 'z2'].map(async (id) => {
+      try {
+        const q = new URLSearchParams({ ...params, secret, _st: st, scraper: id });
+        const res = await fetch(`https://cinemaos.in/api/relay/scrape?${q}`, { headers, signal: AbortSignal.timeout(12000) });
+        if (!res.ok) return [];
+        const j = await res.json();
+        if (!j?.data?.encrypted) return [];
+        const parsed = await cinemaosDecrypt(j.data);
+        return Object.values(parsed.sources || {});
+      } catch {
+        return [];
+      }
     }));
-  } catch (e) {
+
+    const seen = new Set();
+    const streams = [];
+    for (const s of scrapers.flat()) {
+      if (!s?.url || !/^https:\/\//.test(s.url)) continue;
+      if (s.type && s.type !== 'hls' && !/\.m3u8(?:\?|$)/i.test(s.url)) continue;
+      if (seen.has(s.url)) continue;
+      seen.add(s.url);
+      const server = cleanHdHubText(s.server || 'CinemaOS');
+      const quality = String(s.quality || '').match(/\d{3,4}p/i)?.[0];
+      const label = `${server}${quality ? ` . ${quality}` : ''} . HD`;
+      streams.push({
+        name: 'NetPrime',
+        title: label,
+        description: label,
+        url: s.url,
+        behaviorHints: { notWebReady: false }
+      });
+      if (streams.length >= 10) break;
+    }
+    return streams;
+  } catch {
     return [];
   }
 }
 
-async function buildNetprimeStreams(tmdbId, type, season, episode, origin) {
+async function buildNetprimeStreams(tmdbId, type, season, episode, origin, imdbId, title, year) {
   if (!tmdbId) return [];
   const isSeries = type === 'series';
-  const [inline, god] = await Promise.all([resolveVidySources(tmdbId, type, season, episode, origin), scrapeCinemaOS(tmdbId, type, season, episode)]);
+  const [inline, god] = await Promise.all([resolveVidySources(tmdbId, type, season, episode, origin), scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year)]);
   const embedded = NETPRIME_SERVERS.filter((server) => server.name !== 'VIDEASY').map((server) => {
     let url = isSeries
       ? `${server.tv}${tmdbId}/${season || 1}/${episode || 1}`
@@ -628,7 +673,7 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, origin) {
       externalUrl: url
     };
   });
-  return [...inline, ...god, ...embedded];
+  return [...god, ...inline, ...embedded];
 }
 
 
@@ -637,10 +682,10 @@ async function handleStream(id, type, origin) {
   if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
   const imdbBase = parsed ? parsed.base : id;
-  const { slug, tmdbId } = await resolveIds(imdbBase, type);
+  const { slug, tmdbId, title, year } = await resolveIds(imdbBase, type);
   const season = parsed?.season || null;
   const episode = parsed?.episode || null;
-  const netprime = await buildNetprimeStreams(tmdbId, type, season, episode, origin);
+  const netprime = await buildNetprimeStreams(tmdbId, type, season, episode, origin, imdbBase, title, year);
 
   if (type === 'series') {
     const onlyFlix = slug ? await handleSeriesStream(slug, season, episode) : { streams: [] };
