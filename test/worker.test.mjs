@@ -35,7 +35,7 @@ test('manifest endpoint returns Stremio manifest with CORS', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   const manifest = await res.json();
-  assert.equal(manifest.description, 'Streams from OnlyFlix and NetPrime using the catalogs built into Nuvio');
+  assert.equal(manifest.description, 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio');
   assert.equal(manifest.id, 'org.nuvioflix');
   assert.deepEqual(manifest.resources, ['stream']);
   assert.equal(manifest.catalogs, undefined);
@@ -89,7 +89,7 @@ test('stream maps CAM quality badge to HD', async () => {
   const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--cam" aria-label="Video quality: CAM">CAM</span></body></html>';
   mockStreamFetch({ page });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  for (const s of body.streams.filter((x) => x.name === 'OnlyFlix')) assert.equal(s.title.includes('HD'), false);
+  for (const s of body.streams.filter((x) => x.name === 'Source 1')) assert.equal(s.title.includes('HD'), false);
 });
 
 test('stream builds four labeled servers from IMDb id', async () => {
@@ -100,13 +100,13 @@ test('stream builds four labeled servers from IMDb id', async () => {
   assert.equal(urls[0], 'https://onlyflix.to/dune-part-three/');
   const body = await res.json();
   const labels = body.streams.map((s) => s.name);
-  assert.deepEqual(labels, ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  assert.deepEqual(labels, ['Source 1', 'Source 1', 'Source 1', 'Source 1']);
   for (const stream of body.streams) assert.equal(stream.title.includes('OnlyFlix'), false);
   assert.deepEqual(body.streams.map((s) => s.title), [
     'VPN84 . 1080p',
-    'CDNM.INK . 1080p',
-    'NONTONGO . 1080p',
-    'VIDFAST . 1080p'
+    'CDNM.Ink . 1080p',
+    'NontonGo . 1080p',
+    'VidFast . 1080p'
   ]);
   for (const stream of body.streams) assert.equal(stream.description, stream.title);
   assert.deepEqual(body.streams.map((s) => s.url), [
@@ -125,7 +125,7 @@ test('stream detects HLS resolution from playlist for vpn84 only', async () => {
   mockStreamFetch({ playlist: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160\n4k.m3u8\n' });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
   assert.equal(body.streams[0].title, 'VPN84 . 2160p');
-  assert.equal(body.streams[1].title, 'CDNM.INK . 1080p');
+  assert.equal(body.streams[1].title, 'CDNM.Ink . 1080p');
 });
 
 test('stream reads resolution and quality badge from the OnlyFlix page', async () => {
@@ -133,7 +133,7 @@ test('stream reads resolution and quality badge from the OnlyFlix page', async (
   const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--hd" aria-label="Video quality: HD">HD</span></body></html>';
   mockStreamFetch({ page });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[2].title, 'NONTONGO . 720p');
+  assert.equal(body.streams[2].title, 'NontonGo . 720p');
 });
 
 test('stream falls back to 1080p HD when the playlist probe fails', async () => {
@@ -264,15 +264,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.25');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.25');
+  assert.equal(manifest.version, '1.0.27');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.27');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.25');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.27');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -320,7 +320,7 @@ test('series stream uses OnlyFlix native players', async () => {
   assert.equal(urls[0], 'https://onlyflix.to/series/from-qzknu/');
   assert.equal(urls[1], 'https://onlyflix.to/ofx-players/1546093?type=episode');
   assert.equal(urls.some((u) => u.includes('hdhub')), false);
-  assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix']);
+  assert.deepEqual(body.streams.map((s) => s.name), ['Source 1']);
   assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p']);
   assert.deepEqual(body.streams.map((s) => s.url), ['https://v.vpn84.xyz/tt9813792/s04e10/index.m3u8?b=1']);
   assert.equal(body.streams[0].behaviorHints.notWebReady, false);
@@ -396,7 +396,7 @@ test('series stream resolves vpn84 embed to direct HLS and drops dead embeds', a
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/lupin.json'))).json();
   assert.equal(urls.includes('https://onlyflix.to/ofx-players/978953?type=episode'), true);
   assert.deepEqual(body.streams, [{
-    name: 'OnlyFlix',
+    name: 'Source 1',
     title: 'VPN84 . 1080p',
     description: 'VPN84 . 1080p',
     url: 'https://v.vpn84.xyz/tt2531336/s01e01/index.m3u8?b=1',
@@ -530,7 +530,7 @@ test('movie tt stream has no externalUrl, VIDEASY or HDHub after OnlyFlix miss',
   assert.equal(body.streams.length <= 6, true);
   assert.equal(urls.some((u) => u.includes('api.wecollege.net')), false);
   assert.equal(urls.some((u) => u.includes('hdhub')), false);
-  assert.equal(body.streams.every((s) => s.name === 'NetPrime'), true);
+  assert.equal(body.streams.every((s) => s.name === 'Source 2'), true);
   assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
   assert.equal(body.streams.some((s) => /VIDEASY|HDHub/i.test(s.title)), false);
   assert.equal(body.streams.every((s) => !s.title.endsWith('. HD') && !s.title.endsWith('. SD')), true);
@@ -552,7 +552,7 @@ test('series tt stream has no externalUrl, VIDEASY or HDHub with season/episode'
   assert.equal(body.streams.length > 0, true);
   assert.equal(urls.some((u) => u.includes('api.wecollege.net')), false);
   assert.equal(urls.some((u) => u.includes('hdhub')), false);
-  assert.equal(body.streams.every((s) => s.name === 'NetPrime'), true);
+  assert.equal(body.streams.every((s) => s.name === 'Source 2'), true);
   assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
   assert.equal(body.streams.some((s) => /VIDEASY|HDHub/i.test(s.title)), false);
 });
@@ -578,8 +578,8 @@ test('stream order is OnlyFlix then NetPrime', async () => {
   mockCinemaOsStreamFetch();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   const names = body.streams.map((s) => s.name);
-  assert.deepEqual(names.slice(0, 4), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
-  assert.equal(names.slice(4).every((n) => n === 'NetPrime'), true);
+  assert.deepEqual(names.slice(0, 2), ['Source 1', 'Source 1']);
+  assert.equal(names.slice(2).every((n) => n === 'Source 2'), true);
   assert.equal(names.includes('HDHub'), false);
 });
 
@@ -632,11 +632,11 @@ test('curated stream response caps at six rows and preserves OnlyFlix priority',
   mockCinemaOsStreamFetch(sources);
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
-  assert.deepEqual(body.streams.slice(4).map((s) => s.name), ['NetPrime', 'NetPrime']);
+  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
+  assert.deepEqual(body.streams.slice(2).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'VPN84 . 1080p', 'CDNM.INK . 1080p', 'NONTONGO . 1080p', 'VIDFAST . 1080p',
-    'Server0 . 1080p', 'Server1 . 1080p'
+    'VPN84 . 1080p', 'CDNM.Ink . 1080p',
+    'Server0 . 1080p', 'Server1 . 1080p', 'Server2 . 1080p', 'Server3 . 1080p'
   ]);
 });
 
@@ -675,9 +675,10 @@ function mockPortedSources(extra = {}) {
       ] } } } });
     }
     if (url.includes('api.purstream.ad/api/v1/stream/')) {
-      return jsonResponse({ type: 'success', data: { items: { sources: [
+      const sources = extra.purstreamSources || [
         { stream_url: 'https://free.finepulfe.xyz/movies/master.m3u8', source_name: 'pulse | 1080p | MULTI', format: 'm3u8' }
-      ] } } });
+      ];
+      return jsonResponse({ type: 'success', data: { items: { sources } } });
     }
     if (extra.handler) return extra.handler(url, init);
     return baseCinemaOsMock(url);
@@ -689,10 +690,10 @@ test('4Movies uses rawUrl direct HLS and omits proxy url', async () => {
   const urls = mockPortedSources();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.some((u) => u.includes('4movie.in/api/hubcloud') && u.includes('tmdb=27205') && u.includes('type=movie')), true);
-  const s = body.streams.find((x) => x.title.includes('4MOVIES'));
-  assert.equal(s?.name, 'NetPrime');
+  const s = body.streams.find((x) => x.title.includes('4Movies'));
+  assert.equal(s?.name, 'Source 2');
   assert.equal(s?.url, 'https://img1.hscow.com/hls/720/index.m3u8?sig=1');
-  assert.equal(s?.title, '4MOVIES . 720p . English');
+  assert.equal(s?.title, '4Movies . 720p . English');
   assert.equal(s?.externalUrl, undefined);
   assert.deepEqual(s?.behaviorHints, { notWebReady: false });
 });
@@ -702,10 +703,10 @@ test('MoveNerds uses proxy url and skips planetaryodyssey provider', async () =>
   const urls = mockPortedSources();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.some((u) => u.includes('api.movenerds.space/api/stream') && u.includes('tmdbId=27205') && u.includes('type=movie')), true);
-  const s = body.streams.find((x) => x.title.includes('CINEJOY'));
-  assert.equal(s?.name, 'NetPrime');
+  const s = body.streams.find((x) => x.title.includes('CineJoy Ultra'));
+  assert.equal(s?.name, 'Source 2');
   assert.equal(s?.url, 'https://api.movenerds.space/api/proxy/master.m3u8?url=' + encodeURIComponent('https://nebula.example/1080p.m3u8'));
-  assert.equal(s?.title, 'CINEJOY ULTRA . 1080p . English');
+  assert.equal(s?.title, 'CineJoy Ultra . 1080p . English');
   assert.equal(body.streams.some((x) => /planetaryodyssey/i.test(x.title)), false);
 });
 
@@ -715,9 +716,9 @@ test('PurStream resolves movie and series stream endpoints from search id', asyn
   const movieBody = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(urls.some((u) => u.includes('api.purstream.ad/api/v1/search-bar/search/Inception')), true);
   assert.equal(urls.some((u) => u.includes('api.purstream.ad/api/v1/stream/2458') && !u.includes('/episode')), true);
-  const s = movieBody.streams.find((x) => x.title.includes('PULSE'));
+  const s = movieBody.streams.find((x) => /pulse/i.test(x.title));
   assert.equal(s?.url, 'https://free.finepulfe.xyz/movies/master.m3u8');
-  assert.equal(s?.title, 'PULSE . 1080p . Multi');
+  assert.equal(s?.title, 'Pulse . 1080p . Multi');
 
   const seriesUrls = mockPortedSources({ noOnlyFlix: true });
   await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/series/tt0903747:1:1.json'));
@@ -730,11 +731,69 @@ test('ported sources pass through curateStreams with OnlyFlix priority and six-r
   const urls = mockPortedSources();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
-  assert.equal(body.streams.slice(4).every((s) => s.name === 'NetPrime'), true);
+  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
+  assert.equal(body.streams.every((s) => s.name === 'Source 1' || s.name === 'Source 2'), true);
+  assert.equal(body.streams.filter((s) => s.name === 'Source 2').length, 3);
   assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
   assert.equal(body.streams.every((s) => !/\. (HD|SD)$|VIDEASY|HDHub/.test(s.title)), true);
   assert.equal(body.streams.every((s) => s.title === s.description), true);
-  assert.equal(body.streams.some((s) => /4MOVIES|CINEJOY|PULSE/.test(s.title)), true);
+  assert.equal(body.streams.some((s) => /4Movies|CineJoy|Pulse/.test(s.title)), true);
   assert.equal(urls.some((u) => u.includes('hdhub') || u.includes('api.wecollege.net')), false);
+});
+
+test('Source 2 interleaves 4Movies, MoveNerds, PurStream and CinemaOS without dropping any', async () => {
+  const w = await loadWorker();
+  const cinemaosSources = {
+    a: { server: 'SAKURA', quality: '1080p', type: 'hls', url: 'https://cdn.example/sakura.m3u8' }
+  };
+  const urls = mockPortedSources({ handler: (url) => {
+    if (url.includes('cinemaos.in/player/')) return new Response(CINEMAOS_PLAYER, { headers: { 'content-type': 'text/html' } });
+    if (url.includes('cinemaos.in/api/relay/scrape?')) return cinemaosRelay(cinemaosSources);
+    return jsonResponse({});
+  } });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(body.streams.length, 6);
+  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
+  assert.deepEqual(body.streams.slice(2).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
+  assert.deepEqual(body.streams.map((s) => s.title), [
+    'VPN84 . 1080p', 'CDNM.Ink . 1080p',
+    '4Movies . 720p . English', 'CineJoy Ultra . 1080p . English',
+    'Pulse . 1080p . Multi', 'Sakura . 1080p'
+  ]);
+  assert.equal(urls.some((u) => u.includes('4movie.in/api/hubcloud')), true);
+  assert.equal(urls.some((u) => u.includes('api.movenerds.space/api/stream')), true);
+  assert.equal(urls.some((u) => u.includes('api.purstream.ad/api/v1/search-bar/search/')), true);
+});
+
+test('server labels use standard casing with VPN84 kept uppercase', async () => {
+  const w = await loadWorker();
+  mockStreamFetch();
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
+  assert.deepEqual(body.streams.map((s) => s.title), [
+    'VPN84 . 1080p', 'CDNM.Ink . 1080p', 'NontonGo . 1080p', 'VidFast . 1080p'
+  ]);
+});
+
+test('PurStream generic Source 1 label becomes a distinct server name', async () => {
+  const w = await loadWorker();
+  mockPortedSources({ noOnlyFlix: true, purstreamSources: [
+    { stream_url: 'https://free.finepulfe.xyz/movies/969681/hd/master.m3u8', source_name: 'Source 1', format: 'm3u8' }
+  ] });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  const pulse = body.streams.find((s) => /Pulse/i.test(s.title));
+  assert.equal(pulse?.title, 'Pulse');
+  assert.equal(body.streams.every((s) => s.title !== 'Source 1' && s.title !== 'Source 2'), true);
+});
+
+test('CinemaOS generic SOURCE 1 server name does not collide with group labels', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt1234567.json')) return jsonResponse({ meta: { moviedb_id: 27205, name: 'Inception', releaseInfo: '2010' } });
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) return jsonResponse([]);
+    if (url.includes('cinemaos.in/player/')) return new Response(CINEMAOS_PLAYER, { headers: { 'content-type': 'text/html' } });
+    if (url.includes('cinemaos.in/api/relay/scrape?')) return cinemaosRelay({ a: { server: 'SOURCE 1', quality: '1080p', type: 'hls', url: 'https://cdn.example/a.m3u8' } });
+    return jsonResponse({});
+  });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.deepEqual(body.streams.map((s) => s.title), ['CinemaOS . 1080p']);
 });

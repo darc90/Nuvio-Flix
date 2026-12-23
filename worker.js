@@ -17,12 +17,46 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.25',
+  version: '1.0.27',
   name: 'Nuvio Flix',
-  description: 'Streams from OnlyFlix and NetPrime using the catalogs built into Nuvio',
+  description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
   types: ['movie', 'series']
 };
+
+const SOURCE_ONE = 'Source 1';
+const SOURCE_TWO = 'Source 2';
+const SOURCE_ONE_MAX = 4;
+const SOURCE_TWO_LIMIT = 4;
+const SERVER_DISPLAY_NAMES = {
+  vpn84: 'VPN84',
+  'cdnm.ink': 'CDNM.Ink',
+  nontongo: 'NontonGo',
+  vidfast: 'VidFast',
+  '4movies': '4Movies',
+  '4movie': '4Movies',
+  'cinejoy ultra': 'CineJoy Ultra',
+  'cinejoy polaris': 'CineJoy Polaris',
+  cinejoy: 'CineJoy',
+  'vidzee legacy': 'VidZee Legacy',
+  vidzee: 'VidZee',
+  vidrock: 'VidRock',
+  vidnest: 'VidNest',
+  vidprime: 'VidPrime',
+  pulse: 'Pulse',
+  'source 1': 'CinemaOS',
+  'source 2': 'CinemaOS'
+};
+function displayServerName(raw) {
+  const clean = cleanHdHubText(raw).replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const known = SERVER_DISPLAY_NAMES[clean.toLowerCase()];
+  if (known) return known;
+  if (/^[A-Z0-9 ._-]+$/.test(clean)) {
+    return clean.toLowerCase().replace(/(^|[\s._-])([a-z0-9])/g, (_, sep, ch) => sep + ch.toUpperCase());
+  }
+  return clean;
+}
 
 const BUILTIN_CATALOGS = ['nuvio-movies', 'nuvio-series', 'top', 'movie', 'series'];
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -117,9 +151,9 @@ function playerHostLabel(url) {
     const parts = new URL(url).hostname.split('.');
     const prefixes = new Set(['www', 'player', 'v', 'share', 'sv2', 'sv', 'embed', 'watch']);
     while (parts.length > 1 && prefixes.has(parts[0])) parts.shift();
-    return parts[0].toUpperCase();
+    return displayServerName(parts[0]);
   } catch {
-    return 'ONLYFLIX';
+    return 'OnlyFlix';
   }
 }
 
@@ -223,7 +257,7 @@ async function handleSeriesStream(id, season, episode) {
     streams: resolved.map(({ player, target }) => {
       const label = `${playerHostLabel(player.url)} . ${parsePlayerQuality(player.quality).resolution} . ${parsePlayerQuality(player.quality).quality}`;
       return {
-        name: 'OnlyFlix',
+        name: SOURCE_ONE,
         title: label,
         description: label,
         url: target.url,
@@ -495,11 +529,11 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
       if (s.type && s.type !== 'hls' && !/\.m3u8(?:\?|$)/i.test(s.url)) continue;
       if (seen.has(s.url)) continue;
       seen.add(s.url);
-      const server = cleanHdHubText(s.server || 'CinemaOS');
+      const server = displayServerName(cleanHdHubText(s.server || 'CinemaOS'));
       const quality = String(s.quality || '').match(/\d{3,4}p/i)?.[0];
       const label = `${server}${quality ? ` . ${quality}` : ''} . HD`;
       streams.push({
-        name: 'NetPrime',
+        name: SOURCE_TWO,
         title: label,
         description: label,
         url: s.url,
@@ -516,12 +550,12 @@ async function scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year
 const SOURCE_TIMEOUT = 8000;
 const SOURCE_LANGUAGES = { en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', multi: 'Multi' };
 function sourceLabel(server, quality, language) {
-  const clean = cleanHdHubText(server).replace(/\s+/g, ' ').trim().toUpperCase();
+  const clean = displayServerName(server);
   if (!clean) return '';
   return [clean, quality || '', language || ''].filter(Boolean).join(' . ');
 }
 function sourceStream(label, url) {
-  return { name: 'NetPrime', title: label, description: label, url, behaviorHints: { notWebReady: false } };
+  return { name: SOURCE_TWO, title: label, description: label, url, behaviorHints: { notWebReady: false } };
 }
 async function fetchJsonSafe(url, headers = { 'User-Agent': BROWSER_UA }) {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(SOURCE_TIMEOUT) });
@@ -611,7 +645,12 @@ async function fetchPurStreamStreams(tmdbId, type, season, episode, title) {
     for (const source of sources) {
       const url = String(source?.stream_url || '');
       if (!/^https:\/\/.*\.m3u8(?:\?|$)/i.test(url) || seen.has(url)) continue;
-      const [server, qualityRaw, languageRaw] = String(source.source_name || '').split('|').map((p) => p.trim());
+      let [server, qualityRaw, languageRaw] = String(source.source_name || '').split('|').map((p) => p.trim());
+      if (/^source\s*\d+$/i.test(server || '')) {
+        let host = '';
+        try { host = new URL(url).hostname.toLowerCase(); } catch {}
+        server = /finepulfe\.xyz/i.test(host) ? 'Pulse' : 'PurStream';
+      }
       const quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
       const language = String(languageRaw || '').match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[0] || '';
       const label = sourceLabel(server || 'PurStream', quality, language);
@@ -634,7 +673,14 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, imdbId, title
     fetchPurStreamStreams(tmdbId, type, season, episode, title),
     scrapeCinemaOS(tmdbId, type, season, episode, imdbId, title, year)
   ]);
-  return [...fourMovies, ...moveNerds, ...purStream, ...cinemaos];
+  const max = Math.max(0, fourMovies.length, moveNerds.length, purStream.length, cinemaos.length);
+  const interleaved = [];
+  for (let i = 0; i < max; i++) {
+    for (const group of [fourMovies, moveNerds, purStream, cinemaos]) {
+      if (group[i]) interleaved.push(group[i]);
+    }
+  }
+  return interleaved;
 }
 
 function curateStreams(streams, limit = 6) {
@@ -669,6 +715,47 @@ function curateStreams(streams, limit = 6) {
   return curated;
 }
 
+async function fetchSourceOneStreams(id, type, season, episode, slug) {
+  if (type === 'series') {
+    return slug ? (await handleSeriesStream(slug, season, episode)).streams : [];
+  }
+  if (!slug) return [];
+  let page = null;
+  try {
+    const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
+    page = await response.text();
+  } catch {
+    return [];
+  }
+  const match = page?.match(/tt\d{7,8}/);
+  if (!match) return [];
+  const tt = match[0];
+  const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
+  const heroQuality = page.match(/player-poster__quality[^>]*>[ ]*([A-Z0-9]+)/i)?.[1];
+  let quality = (heroQuality
+    || page.match(/of-quality-badge--([a-z0-9]+)/i)?.[1]
+    || page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
+    || 'HD').toUpperCase();
+  if (quality === 'CAM') quality = 'HD';
+  const hlsResolution = await detectPlaylistResolution(tt);
+  const servers = [
+    { host: 'vpn84', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, notWebReady: false, resolution: hlsResolution || pageResolution || '1080p' },
+    { host: 'cdnm.ink', url: `https://share.cdnm.ink/embed/imdb/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
+    { host: 'nontongo', url: `https://sv2.nontongo.stream/soap/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
+    { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
+  ];
+  return servers.map((server) => {
+    const label = `${displayServerName(server.host)} . ${server.resolution} . ${quality}`;
+    return {
+      name: SOURCE_ONE,
+      title: label,
+      description: label,
+      url: server.url,
+      behaviorHints: { notWebReady: server.notWebReady }
+    };
+  });
+}
+
 async function handleStream(id, type, origin) {
   if (!id) return { streams: [] };
   const parsed = parseImdbId(id);
@@ -676,52 +763,15 @@ async function handleStream(id, type, origin) {
   const { slug, tmdbId, title, year } = await resolveIds(imdbBase, type);
   const season = parsed?.season || null;
   const episode = parsed?.episode || null;
-  const netprime = await buildNetprimeStreams(tmdbId, type, season, episode, imdbBase, title, year);
-  let streams = [...netprime];
-
-  if (type === 'series') {
-    const onlyFlix = slug ? await handleSeriesStream(slug, season, episode) : { streams: [] };
-    streams = [...onlyFlix.streams, ...netprime];
-  } else if (slug) {
-    let page = null;
-    try {
-      const response = await fetch(`https://onlyflix.to/${slug}/`, { headers: { 'User-Agent': BROWSER_UA } });
-      page = await response.text();
-    } catch {
-      // Keep CinemaOS-only streams when OnlyFlix is unreachable.
-    }
-    const match = page?.match(/tt\d{7,8}/);
-    if (match) {
-      const tt = match[0];
-      const pageResolution = normalizeResolution(page.match(/\b(\d{3,4})p\b/i)?.[1]);
-      const heroQuality = page.match(/player-poster__quality[^>]*>[ ]*([A-Z0-9]+)/i)?.[1];
-      let quality = (heroQuality
-        || page.match(/of-quality-badge--([a-z0-9]+)/i)?.[1]
-        || page.match(/Video quality:\s*([a-z0-9]+)/i)?.[1]
-        || 'HD').toUpperCase();
-      if (quality === 'CAM') quality = 'HD';
-      const hlsResolution = await detectPlaylistResolution(tt);
-      const servers = [
-        { host: 'vpn84', url: `https://v.vpn84.xyz/${tt}/index.m3u8`, notWebReady: false, resolution: hlsResolution || pageResolution || '1080p' },
-        { host: 'cdnm.ink', url: `https://share.cdnm.ink/embed/imdb/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
-        { host: 'nontongo', url: `https://sv2.nontongo.stream/soap/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' },
-        { host: 'vidfast', url: `https://vidfast.vc/movie/${tt}`, notWebReady: true, resolution: pageResolution || '1080p' }
-      ];
-      const onlyFlixStreams = servers.map((server) => {
-        const label = `${server.host.toUpperCase()} . ${server.resolution} . ${quality}`;
-        return {
-          name: 'OnlyFlix',
-          title: label,
-          description: label,
-          url: server.url,
-          behaviorHints: { notWebReady: server.notWebReady }
-        };
-      });
-      streams = [...onlyFlixStreams, ...netprime];
-    }
-  }
-  return { streams: curateStreams(streams) };
+  const [sourceTwoRaw, sourceOneRaw] = await Promise.all([
+    buildNetprimeStreams(tmdbId, type, season, episode, imdbBase, title, year),
+    fetchSourceOneStreams(id, type, season, episode, slug)
+  ]);
+  const sourceTwo = curateStreams(sourceTwoRaw, SOURCE_TWO_LIMIT);
+  const sourceOne = curateStreams(sourceOneRaw, Math.min(SOURCE_ONE_MAX, 6 - sourceTwo.length));
+  return { streams: curateStreams([...sourceOne, ...sourceTwo]) };
 }
+
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
