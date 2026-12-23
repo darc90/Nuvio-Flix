@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.31',
+  version: '1.0.32',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -741,10 +741,12 @@ async function probePlaylistQuality(url) {
   return quality;
 }
 
+const QUALITY_RANK = { '1080p': 0, '720p': 1, '480p': 2, Auto: 3, '': 4 };
+
 async function curateStreams(streams, limit = 6) {
   const seenKeys = new Set();
   const seenUrls = new Set();
-  const curated = [];
+  const picked = [];
   for (const stream of streams) {
     if (!stream || stream.externalUrl || !stream.url) continue;
     if (seenUrls.has(stream.url)) continue;
@@ -763,15 +765,16 @@ async function curateStreams(streams, limit = 6) {
       : '';
     const extra = parts[2] && !/^(HD|SD)$/i.test(parts[2]) ? parts[2] : '';
     if (!quality && /^https:\/\/.*\.m3u8/i.test(stream.url)) quality = await probePlaylistQuality(stream.url);
+    if (quality === '4K' || quality === '2160p') continue;
     const key = `${server}|${quality}|${extra}`.toLowerCase();
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     seenUrls.add(stream.url);
     const label = [server, quality, extra].filter(Boolean).join(LABEL_SEP);
-    curated.push({ ...stream, title: label, description: label });
-    if (curated.length >= limit) break;
+    picked.push({ stream: { ...stream, title: label, description: label }, rank: QUALITY_RANK[quality] ?? 5 });
   }
-  return curated;
+  picked.sort((a, b) => a.rank - b.rank);
+  return picked.slice(0, limit).map((entry) => entry.stream);
 }
 
 async function fetchSourceOneStreams(id, type, season, episode, slug) {
