@@ -622,3 +622,20 @@ test('curated stream response is empty when both OnlyFlix and CinemaOS fail', as
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.deepEqual(body, { streams: [] });
 });
+
+test('curated stream response caps at six rows and preserves OnlyFlix priority', async () => {
+  const w = await loadWorker();
+  const sources = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [
+    's' + i,
+    { server: 'Server' + i, quality: '1080p', type: 'hls', url: `https://cdn.example/s${i}.m3u8` }
+  ]));
+  mockCinemaOsStreamFetch(sources);
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(body.streams.length, 6);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
+  assert.deepEqual(body.streams.slice(4).map((s) => s.name), ['NetPrime', 'NetPrime']);
+  assert.deepEqual(body.streams.map((s) => s.title), [
+    'VPN84 . 1080p', 'CDNM.INK . 1080p', 'NONTONGO . 1080p', 'VIDFAST . 1080p',
+    'Server0 . 1080p', 'Server1 . 1080p'
+  ]);
+});
