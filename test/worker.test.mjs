@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createCipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 
 let cached;
 async function loadWorker() {
@@ -88,7 +89,7 @@ test('stream maps CAM quality badge to HD', async () => {
   const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--cam" aria-label="Video quality: CAM">CAM</span></body></html>';
   mockStreamFetch({ page });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  for (const s of body.streams.filter((x) => x.name === 'OnlyFlix')) assert.equal(s.title.endsWith('. HD'), true);
+  for (const s of body.streams.filter((x) => x.name === 'OnlyFlix')) assert.equal(s.title.includes('HD'), false);
 });
 
 test('stream builds four labeled servers from IMDb id', async () => {
@@ -102,10 +103,10 @@ test('stream builds four labeled servers from IMDb id', async () => {
   assert.deepEqual(labels, ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
   for (const stream of body.streams) assert.equal(stream.title.includes('OnlyFlix'), false);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'VPN84 . 1080p . HD',
-    'CDNM.INK . 1080p . HD',
-    'NONTONGO . 1080p . HD',
-    'VIDFAST . 1080p . HD'
+    'VPN84 . 1080p',
+    'CDNM.INK . 1080p',
+    'NONTONGO . 1080p',
+    'VIDFAST . 1080p'
   ]);
   for (const stream of body.streams) assert.equal(stream.description, stream.title);
   assert.deepEqual(body.streams.map((s) => s.url), [
@@ -123,8 +124,8 @@ test('stream detects HLS resolution from playlist for vpn84 only', async () => {
   const w = await loadWorker();
   mockStreamFetch({ playlist: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160\n4k.m3u8\n' });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[0].title, 'VPN84 . 2160p . HD');
-  assert.equal(body.streams[1].title, 'CDNM.INK . 1080p . HD');
+  assert.equal(body.streams[0].title, 'VPN84 . 2160p');
+  assert.equal(body.streams[1].title, 'CDNM.INK . 1080p');
 });
 
 test('stream reads resolution and quality badge from the OnlyFlix page', async () => {
@@ -132,7 +133,7 @@ test('stream reads resolution and quality badge from the OnlyFlix page', async (
   const page = '<html><head><meta name="description" content="Watch online in HD 720p." /></head><body>tt1234567<span class="of-quality-badge of-quality-badge--hd" aria-label="Video quality: HD">HD</span></body></html>';
   mockStreamFetch({ page });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
-  assert.equal(body.streams[2].title, 'NONTONGO . 720p . HD');
+  assert.equal(body.streams[2].title, 'NONTONGO . 720p');
 });
 
 test('stream falls back to 1080p HD when the playlist probe fails', async () => {
@@ -140,7 +141,7 @@ test('stream falls back to 1080p HD when the playlist probe fails', async () => 
   mockStreamFetch({ playlistFails: true });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/dune-part-three.json'))).json();
   assert.equal(body.streams.length, 4);
-  assert.equal(body.streams[0].title, 'VPN84 . 1080p . HD');
+  assert.equal(body.streams[0].title, 'VPN84 . 1080p');
 });
 
 test('stream probes the HLS playlist without calling HDHub', async () => {
@@ -320,7 +321,7 @@ test('series stream uses OnlyFlix native players', async () => {
   assert.equal(urls[1], 'https://onlyflix.to/ofx-players/1546093?type=episode');
   assert.equal(urls.some((u) => u.includes('hdhub')), false);
   assert.deepEqual(body.streams.map((s) => s.name), ['OnlyFlix']);
-  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD']);
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p']);
   assert.deepEqual(body.streams.map((s) => s.url), ['https://v.vpn84.xyz/tt9813792/s04e10/index.m3u8?b=1']);
   assert.equal(body.streams[0].behaviorHints.notWebReady, false);
 });
@@ -396,8 +397,8 @@ test('series stream resolves vpn84 embed to direct HLS and drops dead embeds', a
   assert.equal(urls.includes('https://onlyflix.to/ofx-players/978953?type=episode'), true);
   assert.deepEqual(body.streams, [{
     name: 'OnlyFlix',
-    title: 'VPN84 . 1080p . HD',
-    description: 'VPN84 . 1080p . HD',
+    title: 'VPN84 . 1080p',
+    description: 'VPN84 . 1080p',
     url: 'https://v.vpn84.xyz/tt2531336/s01e01/index.m3u8?b=1',
     behaviorHints: { notWebReady: false }
   }]);
@@ -461,10 +462,8 @@ test('stream maps an IMDb series id from the built-in catalog to an OnlyFlix slu
   assert.equal(urls[0], 'https://v3-cinemeta.strem.io/meta/series/tt9813792.json');
   assert.equal(urls[1].includes('search=From'), true);
   assert.equal(urls[2], 'https://onlyflix.to/series/from-qzknu/');
-  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p . HD']);
+  assert.deepEqual(body.streams.map((s) => s.title), ['VPN84 . 1080p']);
 });
-
-import { createCipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 
 function jsonResponse(body) {
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -486,12 +485,14 @@ function cinemaosRelay(sources) {
 
 const CINEMAOS_PLAYER = '<html>scrapeTokenABCDEFGHIJKLMNOPQRSTUVWXYZ012345</html>';
 const CINEMAOS_SOURCES = {
-  a: { server: 'Cynis', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080.m3u8' },
-  b: { server: 'Ronin', quality: 'Auto', type: 'hls', url: 'https://cdn.example/ronin-auto.m3u8' },
-  c: { server: 'Cynis', quality: '720p', type: 'hls', url: 'https://cdn.example/cynis-720.m3u8' },
-  d: { server: 'Kanon', quality: '1080p', type: 'hls', url: 'https://cdn.example/kanon-1080.m3u8' },
-  e: { server: 'Ronin', quality: '720p', type: 'hls', url: 'https://cdn.example/ronin-720.m3u8' },
-  f: { server: 'Kanon', quality: '720p', type: 'hls', url: 'https://cdn.example/kanon-720.m3u8' }
+  a: { server: 'Cynis - 1080p . HD', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080.m3u8' },
+  b: { server: 'Ronin - Auto', quality: 'Auto', type: 'hls', url: 'https://cdn.example/ronin-auto.m3u8' },
+  c: { server: 'VIDEASY - 1080p', quality: '1080p', type: 'hls', url: 'https://cdn.example/videasy-1080.m3u8' },
+  d: { server: 'Cynis - 720p', quality: '720p', type: 'hls', url: 'https://cdn.example/cynis-720.m3u8' },
+  e: { server: 'Kanon - 1080p', quality: '1080p', type: 'hls', url: 'https://cdn.example/kanon-1080.m3u8' },
+  f: { server: 'Ronin - 720p', quality: '720p', type: 'hls', url: 'https://cdn.example/ronin-720.m3u8' },
+  g: { server: 'Cynis - 1080p . HD', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080-dup.m3u8' },
+  h: { server: 'Cynis - 1080p', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080-dup2.m3u8' }
 };
 function mockCinemaOsStreamFetch(sources = CINEMAOS_SOURCES, extra = {}) {
   return mockFetch((url, init) => {
@@ -526,12 +527,14 @@ test('movie tt stream has no externalUrl, VIDEASY or HDHub after OnlyFlix miss',
     return jsonResponse({});
   });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt9696810.json'))).json();
-  assert.equal(body.streams.length > 0, true);
+  assert.equal(body.streams.length <= 6, true);
   assert.equal(urls.some((u) => u.includes('api.wecollege.net')), false);
   assert.equal(urls.some((u) => u.includes('hdhub')), false);
   assert.equal(body.streams.every((s) => s.name === 'NetPrime'), true);
   assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
   assert.equal(body.streams.some((s) => /VIDEASY|HDHub/i.test(s.title)), false);
+  assert.equal(body.streams.every((s) => !s.title.endsWith('. HD') && !s.title.endsWith('. SD')), true);
+  assert.equal(body.streams.every((s) => s.title === s.description), true);
 });
 
 test('series tt stream has no externalUrl, VIDEASY or HDHub with season/episode', async () => {
@@ -578,4 +581,44 @@ test('stream order is OnlyFlix then NetPrime', async () => {
   assert.deepEqual(names.slice(0, 4), ['OnlyFlix', 'OnlyFlix', 'OnlyFlix', 'OnlyFlix']);
   assert.equal(names.slice(4).every((n) => n === 'NetPrime'), true);
   assert.equal(names.includes('HDHub'), false);
+});
+
+test('curated stream response deduplicates by server, quality and language', async () => {
+  const w = await loadWorker();
+  const sources = {
+    a: { server: 'Ronin - Auto', quality: 'Auto', type: 'hls', url: 'https://cdn.example/ronin-auto-1.m3u8' },
+    b: { server: 'Ronin - Auto', quality: 'Auto', type: 'hls', url: 'https://cdn.example/ronin-auto-2.m3u8' },
+    c: { server: 'Cynis - 1080p . HD', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080-1.m3u8' },
+    d: { server: 'Cynis - 1080p', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080-2.m3u8' },
+    e: { server: 'Cynis - 1080p . HD', quality: '1080p', type: 'hls', url: 'https://cdn.example/cynis-1080-3.m3u8' },
+    f: { server: 'Kanon - 1080p Hindi', quality: '1080p', type: 'hls', url: 'https://cdn.example/kanon-hindi.m3u8' },
+    g: { server: 'Kanon - 1080p English', quality: '1080p', type: 'hls', url: 'https://cdn.example/kanon-english.m3u8' }
+  };
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt9696810.json')) {
+      return jsonResponse({ meta: { moviedb_id: 969681, name: 'Test Movie', releaseInfo: '2024' } });
+    }
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) return jsonResponse([]);
+    if (url.includes('cinemaos.in/player/')) return new Response(CINEMAOS_PLAYER, { headers: { 'content-type': 'text/html' } });
+    if (url.includes('cinemaos.in/api/relay/scrape?')) return cinemaosRelay(sources);
+    return jsonResponse({});
+  });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt9696810.json'))).json();
+  const keys = body.streams.map((s) => {
+    const [server, quality, language = ''] = s.title.split(' . ');
+    return `${server}|${quality}|${language}`.toLowerCase();
+  });
+  assert.equal(new Set(keys).size, keys.length);
+  assert.deepEqual(body.streams.map((s) => s.title), [
+    'Ronin . Auto', 'Cynis . 1080p', 'Kanon . 1080p . Hindi', 'Kanon . 1080p . English'
+  ]);
+  assert.equal(body.streams[0].url, 'https://cdn.example/ronin-auto-1.m3u8');
+  assert.equal(body.streams[2].url, 'https://cdn.example/kanon-hindi.m3u8');
+});
+
+test('curated stream response is empty when both OnlyFlix and CinemaOS fail', async () => {
+  const w = await loadWorker();
+  mockFetch(() => { throw new Error('offline'); });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.deepEqual(body, { streams: [] });
 });
