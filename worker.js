@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.27',
+  version: '1.0.28',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -767,9 +767,9 @@ async function handleStream(id, type, origin) {
     buildNetprimeStreams(tmdbId, type, season, episode, imdbBase, title, year),
     fetchSourceOneStreams(id, type, season, episode, slug)
   ]);
-  const sourceTwo = curateStreams(sourceTwoRaw, SOURCE_TWO_LIMIT);
-  const sourceOne = curateStreams(sourceOneRaw, Math.min(SOURCE_ONE_MAX, 6 - sourceTwo.length));
-  return { streams: curateStreams([...sourceOne, ...sourceTwo]) };
+  const sourceOne = curateStreams(sourceOneRaw, 4);
+  const sourceTwo = curateStreams(sourceTwoRaw, 4);
+  return { streams: curateStreams([...sourceOne, ...sourceTwo], 8) };
 }
 
 export default {
