@@ -17,7 +17,7 @@ function logoResponse() {
 
 const MANIFEST = {
   id: 'org.nuvioflix',
-  version: '1.0.28',
+  version: '1.0.30',
   name: 'Nuvio Flix',
   description: 'Streams from Source 1 and Source 2 using the catalogs built into Nuvio',
   resources: ['stream'],
@@ -651,7 +651,11 @@ async function fetchPurStreamStreams(tmdbId, type, season, episode, title) {
         try { host = new URL(url).hostname.toLowerCase(); } catch {}
         server = /finepulfe\.xyz/i.test(host) ? 'Pulse' : 'PurStream';
       }
-      const quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      let quality = String(qualityRaw || '').match(/\b(4K|2160p|1080p|720p|480p)\b/i)?.[0] || '';
+      if (!quality) {
+        const path = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return ''; } })();
+        quality = /\/(?:4k|2160)[_\/]/.test(path) || /2160/.test(path) ? '2160p' : '1080p';
+      }
       const language = String(languageRaw || '').match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[0] || '';
       const label = sourceLabel(server || 'PurStream', quality, language);
       if (!label) continue;
@@ -683,7 +687,30 @@ async function buildNetprimeStreams(tmdbId, type, season, episode, imdbId, title
   return interleaved;
 }
 
-function curateStreams(streams, limit = 6) {
+const QUALITY_CACHE = new Map();
+const RESOLUTION_RE = /#EXT-X-STREAM-INF:[^\n]*?RESOLUTION=(\d{2,4})x(\d{2,4})/gi;
+
+async function probePlaylistQuality(url) {
+  if (QUALITY_CACHE.has(url)) return QUALITY_CACHE.get(url);
+  let quality = '';
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4000) });
+    if (res.ok) {
+      const text = await res.text();
+      let best = 0;
+      for (const m of text.matchAll(RESOLUTION_RE)) best = Math.max(best, Number(m[2]));
+      if (best >= 2160) quality = '2160p';
+      else if (best >= 1440) quality = '1440p';
+      else if (best >= 1080) quality = '1080p';
+      else if (best >= 720) quality = '720p';
+      else if (best >= 480) quality = '480p';
+    }
+  } catch {}
+  QUALITY_CACHE.set(url, quality);
+  return quality;
+}
+
+async function curateStreams(streams, limit = 6) {
   const seenKeys = new Set();
   const seenUrls = new Set();
   const curated = [];
@@ -699,11 +726,12 @@ function curateStreams(streams, limit = 6) {
       : segment;
     if (!server) continue;
     const rawQuality = raw.match(/\b(4K|2160p|1080p|720p|480p|Auto)\b/i)?.[1];
-    const quality = rawQuality
+    let quality = rawQuality
       ? (rawQuality.toLowerCase() === '4k' ? '4K' : rawQuality.toLowerCase() === 'auto' ? 'Auto' : rawQuality.toLowerCase())
       : '';
     const rawLanguage = raw.match(/\b(Hindi|English|Tamil|Telugu|Multi)\b/i)?.[1];
     const language = rawLanguage ? rawLanguage[0].toUpperCase() + rawLanguage.slice(1).toLowerCase() : '';
+    if (!quality && /^https:\/\/.*\.m3u8/i.test(stream.url)) quality = await probePlaylistQuality(stream.url);
     const key = `${server}|${quality}|${language}`.toLowerCase();
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -767,9 +795,9 @@ async function handleStream(id, type, origin) {
     buildNetprimeStreams(tmdbId, type, season, episode, imdbBase, title, year),
     fetchSourceOneStreams(id, type, season, episode, slug)
   ]);
-  const sourceOne = curateStreams(sourceOneRaw, 4);
-  const sourceTwo = curateStreams(sourceTwoRaw, 4);
-  return { streams: curateStreams([...sourceOne, ...sourceTwo], 8) };
+  const sourceOne = await curateStreams(sourceOneRaw, 4);
+  const sourceTwo = await curateStreams(sourceTwoRaw, 4);
+  return { streams: await curateStreams([...sourceOne, ...sourceTwo], 8) };
 }
 
 export default {
