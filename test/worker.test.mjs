@@ -264,15 +264,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.27');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.27');
+  assert.equal(manifest.version, '1.0.28');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.28');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.27');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.28');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -578,8 +578,8 @@ test('stream order is OnlyFlix then NetPrime', async () => {
   mockCinemaOsStreamFetch();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   const names = body.streams.map((s) => s.name);
-  assert.deepEqual(names.slice(0, 2), ['Source 1', 'Source 1']);
-  assert.equal(names.slice(2).every((n) => n === 'Source 2'), true);
+  assert.deepEqual(names.slice(0, 4), ['Source 1', 'Source 1', 'Source 1', 'Source 1']);
+  assert.equal(names.slice(4).every((n) => n === 'Source 2'), true);
   assert.equal(names.includes('HDHub'), false);
 });
 
@@ -631,11 +631,11 @@ test('curated stream response caps at six rows and preserves OnlyFlix priority',
   ]));
   mockCinemaOsStreamFetch(sources);
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
-  assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
-  assert.deepEqual(body.streams.slice(2).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
+  assert.equal(body.streams.length, 8);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['Source 1', 'Source 1', 'Source 1', 'Source 1']);
+  assert.deepEqual(body.streams.slice(4).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'VPN84 . 1080p', 'CDNM.Ink . 1080p',
+    'VPN84 . 1080p', 'CDNM.Ink . 1080p', 'NontonGo . 1080p', 'VidFast . 1080p',
     'Server0 . 1080p', 'Server1 . 1080p', 'Server2 . 1080p', 'Server3 . 1080p'
   ]);
 });
@@ -730,8 +730,8 @@ test('ported sources pass through curateStreams with OnlyFlix priority and six-r
   const w = await loadWorker();
   const urls = mockPortedSources();
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
-  assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
+  assert.equal(body.streams.length, 7);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['Source 1', 'Source 1', 'Source 1', 'Source 1']);
   assert.equal(body.streams.every((s) => s.name === 'Source 1' || s.name === 'Source 2'), true);
   assert.equal(body.streams.filter((s) => s.name === 'Source 2').length, 3);
   assert.equal(body.streams.every((s) => s.externalUrl === undefined && typeof s.url === 'string'), true);
@@ -752,11 +752,11 @@ test('Source 2 interleaves 4Movies, MoveNerds, PurStream and CinemaOS without dr
     return jsonResponse({});
   } });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
-  assert.equal(body.streams.length, 6);
-  assert.deepEqual(body.streams.slice(0, 2).map((s) => s.name), ['Source 1', 'Source 1']);
-  assert.deepEqual(body.streams.slice(2).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
+  assert.equal(body.streams.length, 8);
+  assert.deepEqual(body.streams.slice(0, 4).map((s) => s.name), ['Source 1', 'Source 1', 'Source 1', 'Source 1']);
+  assert.deepEqual(body.streams.slice(4).map((s) => s.name), ['Source 2', 'Source 2', 'Source 2', 'Source 2']);
   assert.deepEqual(body.streams.map((s) => s.title), [
-    'VPN84 . 1080p', 'CDNM.Ink . 1080p',
+    'VPN84 . 1080p', 'CDNM.Ink . 1080p', 'NontonGo . 1080p', 'VidFast . 1080p',
     '4Movies . 720p . English', 'CineJoy Ultra . 1080p . English',
     'Pulse . 1080p . Multi', 'Sakura . 1080p'
   ]);
