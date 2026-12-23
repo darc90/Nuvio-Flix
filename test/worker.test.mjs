@@ -264,15 +264,15 @@ test('manifest exposes a versioned logo URL and current version', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://nuvio-flix.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.version, '1.0.28');
-  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.28');
+  assert.equal(manifest.version, '1.0.30');
+  assert.equal(manifest.logo, 'https://nuvio-flix.workers.dev/logo.png?v=1.0.30');
 });
 
 test('manifest logo follows the deployment origin', async () => {
   const w = await loadWorker();
   const res = await w.fetch(new Request('https://preview-nuvio.workers.dev/manifest.json'));
   const manifest = await res.json();
-  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.28');
+  assert.equal(manifest.logo, 'https://preview-nuvio.workers.dev/logo.png?v=1.0.30');
 });
 
 test('logo endpoint serves the exact resized NuvioFlix PNG with CORS', async () => {
@@ -781,7 +781,7 @@ test('PurStream generic Source 1 label becomes a distinct server name', async ()
   ] });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   const pulse = body.streams.find((s) => /Pulse/i.test(s.title));
-  assert.equal(pulse?.title, 'Pulse');
+  assert.equal(pulse?.title, 'Pulse . 1080p');
   assert.equal(body.streams.every((s) => s.title !== 'Source 1' && s.title !== 'Source 2'), true);
 });
 
@@ -796,4 +796,20 @@ test('CinemaOS generic SOURCE 1 server name does not collide with group labels',
   });
   const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
   assert.deepEqual(body.streams.map((s) => s.title), ['CinemaOS . 1080p']);
+});
+
+test('PurStream generic quality is inferred when API omits it', async () => {
+  const w = await loadWorker();
+  mockFetch((url) => {
+    if (url.includes('v3-cinemeta.strem.io/meta/movie/tt1234567.json')) return jsonResponse({ meta: { moviedb_id: 27205, name: 'Inception', releaseInfo: '2010' } });
+    if (url.includes('onlyflix.to/wp-json/wp/v2/posts?search=')) return jsonResponse([]);
+    if (url.includes('api.purstream.ad/api/v1/search-bar/search/')) return jsonResponse({ type: 'success', data: { items: { movies: { items: [ { id: 2458, type: 'movie', title: 'Inception' } ] } } } });
+    if (url.includes('api.purstream.ad/api/v1/stream/')) return jsonResponse({ type: 'success', data: { items: { sources: [
+      { stream_url: 'https://free.finepulfe.xyz/movies/969682/hd/master.m3u8', source_name: 'Source 1', format: 'm3u8' }
+    ] } } });
+    return jsonResponse({});
+  });
+  const body = await (await w.fetch(new Request('https://nuvio-flix.workers.dev/stream/movie/tt1234567.json'))).json();
+  assert.equal(body.streams.length, 1);
+  assert.equal(body.streams[0].title, 'Pulse . 1080p');
 });
